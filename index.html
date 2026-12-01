@@ -41,7 +41,7 @@ th{font-size:12px;color:var(--mut);font-weight:600}
 td.n,th.n{text-align:right}
 .tw{overflow-x:auto}
 .w{padding:7px 9px;border-radius:8px;margin:5px 0;font-size:13.5px}
-.w.stop{background:#fbebeb;color:var(--red)}.w.warn{background:#f9eeda;color:#6b4300}.w.info{background:#eef3f8;color:#294a6b}
+.w.stop{background:#fbebeb;color:var(--red)}.w.red{background:#fbebeb;color:var(--red);font-weight:600;border-left:4px solid var(--red)}.w.warn{background:#f9eeda;color:#6b4300}.w.info{background:#eef3f8;color:#294a6b}
 .pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#eee}
 .pill.Draft{background:#eee}.pill.Issued{background:#f9eeda}.pill.Done{background:#e5f4e4}
 .list .it{padding:10px 0;border-bottom:1px solid #f0ece6;cursor:pointer}
@@ -69,7 +69,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v4';
+var VERSION = 'spray-v5';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -208,7 +208,7 @@ V.edit = function (id) {
   var o = App.instr(id); if (!o) return toast('Not found.');
   if (o.Status === 'Done') return V.sheet(id);
   E = { _local: 'S' + id, id: id, no: o['Instruction no.'], status: o.Status, planned: o['Planned date'] || today(), cal: o['Calibration code'] || '', stage: o['Growth stage'] || '', operator: o['Operator'] || '',
-    recBy: o['Recommended by (person code)'] || (App.L.settings || {}).recSpray || '', weatherTick: o['Weather on sheet (Yes = from station)'] !== 'No', notes: o['Notes'] || '', progRef: o['Programme ref'] || '',
+    recBy: o['Recommended by (person code)'] || (App.L.settings || {}).recSpray || '', weatherTick: o['Weather on sheet (Yes = from station)'] !== 'No', notes: o['Notes'] || '', progRef: o['Programme ref'] || '', tankX: o['Tank X'] || '',
     blocks: (o.blocks || []).map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: (o.products || []).map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis || 'per 100 L water', unit: p.unit || 'mL', pest: p.pest || '', asApplied: p.asApplied === 'Yes' }; }) };
   if (o.Status === 'Issued' && !V._editIssued) return V.sheet(id); // tap on Today opens the printable sheet; its Edit button edits
   V._editIssued = false;
@@ -229,6 +229,9 @@ V.editor = function () {
   var cals = L.cals.filter(function (c) { return !c.to || c.to >= today(); });
   h += '<h3>2. Sprayer setting (calibration)</h3><select onchange="E.cal=this.value;V.editor()"><option value="">Pick…</option>' + cals.map(function (c) {
     return '<option value="' + esc(c.code) + '"' + (E.cal === c.code ? ' selected' : '') + '>' + esc(c.code + ' – ' + c.sprayer + ' / ' + c.tractor + ' · ' + (c.out || '?') + ' L/min @ ' + (c.speed || '?') + ' km/h · ' + (c.tank || '?') + ' L tank') + '</option>'; }).join('') + '</select>';
+  var autoX = SprayCalc.autoX(E, L);
+  h += '<label>Tank strength (×) – one mix for all the blocks</label><input type="number" inputmode="decimal" step="0.05" min="1" placeholder="auto ×' + n(autoX) + '" value="' + esc(E.tankX || '') + '" onchange="E.tankX=this.value;V.editor()">' +
+    '<div class="small">Blank = automatic ×' + n(autoX) + ' (total TRV water ÷ total sprayer water for these blocks). Each block is checked against what its own TRV needs.</div>';
   h += '<h3>3. Products and doses</h3>';
   E.products.forEach(function (p, i) {
     var pr = L.prods.filter(function (x) { return x.code === p.prod; })[0] || { name: p.prod };
@@ -290,8 +293,8 @@ V.addProd = function (code) {
 V.calcHtml = function (lines, mix) {
   if (!lines.length) return '<div class="empty">Pick blocks, a calibration and products.</div>';
   var seen = {}, wb = lines.filter(function (l) { if (seen[l.block]) return false; seen[l.block] = 1; return true; });
-  var h = '<div class="tw"><table><tr><th>Block</th><th class="n">ha</th><th class="n">Water L/ha</th><th class="n">Dilute L/ha</th><th class="n">Factor</th><th class="n">Water L</th></tr>' +
-    wb.map(function (l) { return '<tr><td>' + esc(l.block) + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.dilute, 0) + '</td><td class="n">' + (l.cf !== 1 ? '×' + l.cf : '–') + '</td><td class="n">' + n(l.waterTotal, 0) + '</td></tr>'; }).join('') + '</table></div>';
+  var h = '<div class="tw"><table><tr><th>Block</th><th class="n">ha</th><th class="n">Water L/ha</th><th class="n">Dilute L/ha</th><th class="n">Needs</th><th class="n">Gets</th><th class="n">Water L</th></tr>' +
+    wb.map(function (l) { return '<tr><td>' + esc(l.block) + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.dilute, 0) + '</td><td class="n">' + (l.need ? '×' + n(l.need) : '–') + '</td><td class="n">' + (l.pct != null ? l.pct + '%' : '–') + '</td><td class="n">' + n(l.waterTotal, 0) + '</td></tr>'; }).join('') + '</table></div>';
   h += '<p><b>' + n(mix.water, 0) + ' L water</b> = ' + (mix.full != null ? mix.full + ' full tank' + (mix.full === 1 ? '' : 's') + ' of ' + n(mix.tank, 0) + ' L' + (mix.last ? ' + last tank of ' + n(mix.last, 0) + ' L' : '') : 'tank size unknown') + '</p>';
   h += '<div class="tw"><table><tr><th>Mix order · product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th><th class="n">Cost</th></tr>' +
     mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '. ' + esc(m.name) + '</td><td class="n">' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td><td class="n">' + (m.priced ? R(m.cost) : 'no price') + '</td></tr>'; }).join('') +
@@ -304,6 +307,7 @@ V.save = function (status) {
   V._saving = true; setTimeout(function () { V._saving = false; }, 15000);
   [].forEach.call(document.querySelectorAll('main .btn'), function (b) { b.disabled = true; });
   var x = JSON.parse(JSON.stringify(E)); x.status = status;
+  if (status === 'Issued' && !(Number(x.tankX) > 0)) x.tankX = SprayCalc.autoX(x, App.L); // freeze the strength printed on the sheet
   x.blocks = x.blocks.map(function (b) { var bl = App.L.blocks.filter(function (y) { return y.code === b.block; })[0]; return { block: b.block, ha: b.ha || (bl && bl.ha), water: b.water || '' }; });
   var d = Store.get('drafts', {}); d[x._local] = x; Store.set('drafts', d);
   Store.queue('save', { instr: x }, (x.no || 'New instruction') + ' (' + status + ')');
@@ -331,7 +335,7 @@ function ppeHtml(txt, size) {
 V.sheet = function (id) {
   var o = App.instr(id); if (!o) return toast('Sync first – instruction not on this phone yet.');
   var L = App.L, P = {}; L.prods.forEach(function (p) { P[p.code] = p; });
-  var ins = { cal: o['Calibration code'], planned: o['Planned date'], blocks: o.blocks.map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: o.products.map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis, unit: p.unit, pest: p.pest, asApplied: p.asApplied === 'Yes' }; }) };
+  var ins = { cal: o['Calibration code'], planned: o['Planned date'], tankX: o['Tank X'], blocks: o.blocks.map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: o.products.map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis, unit: p.unit, pest: p.pest, asApplied: p.asApplied === 'Yes' }; }) };
   var lines = SprayCalc.lines(ins, L), mix = SprayCalc.mix(ins, L, lines), cal = L.cals.filter(function (c) { return c.code === ins.cal; })[0] || {};
   var B = {}; L.blocks.forEach(function (b) { B[b.code] = b; });
   var pp = function (c) { return L.people.filter(function (x) { return x.code === c; })[0]; };
@@ -368,19 +372,15 @@ V.sheet = function (id) {
   var maxDays = Math.max.apply(null, ins.products.map(function (p) { return (P[p.prod] || {}).days || 0; }));
   h += '<h3>Blocks</h3><div class="tw"><table><tr><th>Block</th><th>Cultivar</th><th class="n">ha</th><th class="n">Water L/ha</th><th class="n">Water L</th><th>Safe to harvest from</th></tr>' +
     wb.map(function (l) { var b = B[l.block] || {}; return '<tr><td><b>' + esc(l.block) + '</b></td><td>' + esc(b.cultivar || '') + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.waterTotal, 0) + '</td><td>' + (planned && maxDays ? dmy(SprayCalc.addDays(planned, maxDays)) + ' <span class="small">(if sprayed ' + dmy(planned) + ')</span>' : '–') + '</td></tr>'; }).join('') + '</table></div>';
-  // strength from tree row volume (TRV)
-  h += '<h3>Strength of the mix – tree row volume (TRV)</h3><div class="tw"><table><tr><th>Block</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha (TRV)</th><th class="n">Sprayer L/ha (calibration)</th><th class="n">Strength</th><th>TRV measured</th></tr>' +
-    wb.map(function (l) { var b = B[l.block] || {}; return '<tr><td><b>' + esc(l.block) + '</b></td><td class="n">' + n(b.trv, 0) + '</td><td class="n">' + n(l.dilute, 0) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n"><b>' + (l.cf !== 1 ? '×' + n(l.cf, 2) : '×1 (dilute)') + '</b></td><td>' + (b.trvDate ? dmy(b.trvDate) + (b.trvStage ? ' · ' + esc(b.trvStage) : '') : '<b style="color:#b3261e">not measured</b>') + '</td></tr>'; }).join('') + '</table></div>' +
-    '<p class="small">The trees need the dilute volume to be wet properly. The sprayer puts out less water, so the mix is made stronger by the same factor: dose per 100 L × (dilute L/ha ÷ sprayer L/ha). Example: dilute 1 500 L/ha, sprayer 500 L/ha → ×3. The per-tank amounts below already include this.</p>';
-  var groups = {}; lines.forEach(function (l) { (groups[l.cf] = groups[l.cf] || []).push(l); });
-  var gk = Object.keys(groups).sort(function (a, b) { return a - b; });
-  gk.forEach(function (k) {
-    var gl = groups[k], gm = gk.length > 1 ? SprayCalc.mix(ins, L, gl) : mix, gb = []; gl.forEach(function (l) { if (gb.indexOf(l.block) < 0) gb.push(l.block); });
-    h += '<h3>Tank mix – in this order' + (gk.length > 1 ? ' · blocks ' + esc(gb.join(', ')) + ' (×' + n(+k, 2) + ')' : '') + '</h3>' +
-      '<p><b>' + n(gm.water, 0) + ' L water</b> = ' + (gm.full != null ? gm.full + ' full tank' + (gm.full === 1 ? '' : 's') + ' of ' + n(gm.tank, 0) + ' L' + (gm.last ? ' + last tank of ' + n(gm.last, 0) + ' L' : '') : 'tank size unknown') + '</p>' +
-      '<p class="small">Fill the tank half with clean water and start the agitator. Add the products one by one in this order, then top up with water.</p><div class="tw"><table><tr><th>#</th><th>Product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th></tr>' +
-      gm.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(m.name) + '</b></td><td class="n"><b>' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</b></td><td class="n">' + (gm.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td></tr>'; }).join('') + '</table></div>';
-  });
+  // strength from tree row volume (TRV): one tank strength for all blocks, each block checked against its own need
+  var sLo = (L.settings || {}).strLo || 85, sHi = (L.settings || {}).strHi || 115, X = SprayCalc.tankX(ins, L);
+  h += '<h3>Strength of the mix – tree row volume (TRV)</h3><p><b>Tank strength ×' + n(X, 2) + '</b> for all the blocks below (dose per 100 L × ' + n(X, 2) + ').</p><div class="tw"><table><tr><th>Block</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha (TRV)</th><th class="n">Sprayer L/ha</th><th class="n">Needs</th><th class="n">Gets</th><th>TRV measured</th></tr>' +
+    wb.map(function (l) { var b = B[l.block] || {}, bad = l.pct != null && (l.pct < sLo || l.pct > sHi);
+      return '<tr' + (bad ? ' style="background:#fbebeb"' : '') + '><td><b>' + esc(l.block) + '</b></td><td class="n">' + n(b.trv, 0) + '</td><td class="n">' + n(l.dilute, 0) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + (l.need ? '×' + n(l.need, 2) : '–') + '</td><td class="n"' + (bad ? ' style="color:#b3261e;font-weight:700"' : '') + '>' + (l.pct != null ? l.pct + '%' + (bad ? (l.pct < sLo ? ' TOO WEAK' : ' TOO STRONG') : '') : '–') + '</td><td>' + (b.trvDate ? dmy(b.trvDate) + (b.trvStage ? ' · ' + esc(b.trvStage) : '') : '<b style="color:#b3261e">not measured</b>') + '</td></tr>'; }).join('') + '</table></div>' +
+    '<p class="small">The trees need the dilute volume to be wet properly. The sprayer puts out less water, so the mix is made stronger: dose per 100 L × (dilute L/ha ÷ sprayer L/ha). Example: dilute 1 500 L/ha, sprayer 500 L/ha → ×3. One tank goes on all the blocks, so a block with a small TRV gets a bit more than it needs and a big one a bit less; ' + sLo + '–' + sHi + '% of the need is allowed. The amounts below already include the strength.</p>';
+  h += '<h3>Tank mix – in this order</h3><p><b>' + n(mix.water, 0) + ' L water</b> = ' + (mix.full != null ? mix.full + ' full tank' + (mix.full === 1 ? '' : 's') + ' of ' + n(mix.tank, 0) + ' L' + (mix.last ? ' + last tank of ' + n(mix.last, 0) + ' L' : '') : 'tank size unknown') + '</p>' +
+    '<p class="small">Fill the tank half with clean water and start the agitator. Add the products one by one in this order, then top up with water.</p><div class="tw"><table><tr><th>#</th><th>Product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th></tr>' +
+    mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(m.name) + '</b></td><td class="n"><b>' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</b></td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td></tr>'; }).join('') + '</table></div>';
   h += '<h3>Products, target and safety</h3><div class="tw"><table><tr><th>Product</th><th>Active ingredient</th><th>Dose</th><th>Target</th><th>Withholding (days)</th><th>Re-entry</th></tr>' +
     ins.products.map(function (p) { var x = P[p.prod] || {}, ai = ((L.actives || {})[p.prod] || []).map(function (a) { return esc(a.ai) + (a.conc ? ' ' + esc(a.conc) + ' ' + esc(a.cunit) : ''); }).join(' + ') || esc(x.ai || '');
       var l = lines.filter(function (q) { return q.prod === p.prod; })[0];
@@ -539,7 +539,7 @@ V.markets = function () {
 
 /* ---- tree row volume ---- */
 V.trv = function () {
-  var L = App.L, T = V._trv = V._trv || { block: '', date: today(), stage: '', height: '', skirt: '0.5', width: '', notes: '' };
+  var L = App.L, T = V._trv = V._trv || { block: '', date: today(), stage: '', height: '', skirt: '0', width: '', notes: '' };
   var cals = {}; L.cals.forEach(function (c) { cals[c.code] = c; });
   var bl = L.blocks.filter(function (b) { return b.ha; });
   var fac = function (b) { if (b.dFactor) return b.dFactor; var o = bl.filter(function (x) { return x.crop === b.crop && x.dFactor; })[0]; return o ? o.dFactor : null; };
@@ -551,7 +551,7 @@ V.trv = function () {
     h += '<div class="card"><h2>New measurement</h2><p class="small">Measure 5–10 trees in the middle of the block and type the averages in metres.</p>' +
       '<label>Block</label><select onchange="V._trv.block=this.value;V.trv()"><option value="">Pick…</option>' + bl.map(function (x) { return '<option value="' + esc(x.code) + '"' + (T.block === x.code ? ' selected' : '') + '>' + esc(x.code + ' – ' + x.cultivar + ' (row ' + (x.row || '?') + ' m)') + '</option>'; }).join('') + '</select>' +
       '<div class="row"><div><label>Date</label><input type="date" value="' + esc(T.date) + '" onchange="V._trv.date=this.value"></div><div><label>Growth stage</label><input value="' + esc(T.stage) + '" placeholder="e.g. Full canopy" onchange="V._trv.stage=this.value"></div></div>' +
-      '<div class="row"><div><label>Tree height (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.height) + '" oninput="V._trv.height=this.value;V.trvPrev()"></div><div><label>Skirt height (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.skirt) + '" oninput="V._trv.skirt=this.value;V.trvPrev()"></div><div><label>Canopy width (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.width) + '" oninput="V._trv.width=this.value;V.trvPrev()"></div></div>' +
+      '<div class="row"><div><label>Tree height (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.height) + '" oninput="V._trv.height=this.value;V.trvPrev()"></div><div><label>Skirt height (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.skirt) + '" oninput="V._trv.skirt=this.value;V.trvPrev()"></div><div><label>Tree width (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.width) + '" oninput="V._trv.width=this.value;V.trvPrev()"></div></div>' +
       '<div id="trvprev"></div>' +
       '<label>Notes</label><input value="' + esc(T.notes) + '" onchange="V._trv.notes=this.value">' +
       '<div class="bar"><button class="btn pri" onclick="V.trvSend()">Save measurement</button></div></div>';

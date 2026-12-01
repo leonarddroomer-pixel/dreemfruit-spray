@@ -15,11 +15,28 @@
   };
 
   /** One line per block × product. ins = {blocks:[{block, ha, water}], products:[{prod, dose, basis, unit, asApplied, pest}], cal, planned}; L = lists */
+  /** Tank strength (×) for one tank over all the instruction's blocks: total dilute water ÷ total sprayed water (weighted by ha).
+      Below the 'concentrate above' setting it is ×1 (never weaker than dilute). */
+  C.autoX = function (ins, L) {
+    var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
+    var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
+    var conc = (L.settings && L.settings.concAbove) || 1.05, d = 0, w = 0;
+    (ins.blocks || []).forEach(function (ib) {
+      var b = B[ib.block]; if (!b || !b.dilute) return;
+      var ha = ib.ha > 0 ? ib.ha : b.ha, water = C.water(b, cal, ib.water); if (!water || !ha) return;
+      d += b.dilute * ha; w += water * ha;
+    });
+    if (!w) return 1;
+    var x = d / w; return x > conc ? r2(x, 2) : 1;
+  };
+  /** The strength actually used: the one typed on the instruction, else the automatic one. */
+  C.tankX = function (ins, L) { var t = Number(ins.tankX); return t > 0 ? t : C.autoX(ins, L); };
+
   C.lines = function (ins, L) {
     var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
     var P = {}; (L.prods || []).forEach(function (p) { P[p.code] = p; });
-    var conc = (L.settings && L.settings.concAbove) || 1.05;
+    var X = C.tankX(ins, L);
     var out = [];
     (ins.blocks || []).forEach(function (ib) {
       var b = B[ib.block]; if (!b) return;
@@ -29,8 +46,8 @@
       (ins.products || []).forEach(function (ip) {
         var p = P[ip.prod] || { code: ip.prod, name: ip.prod, unit: '' };
         var basis = ip.basis || 'per 100 L water';
-        var cf = 1;
-        if (basis === 'per 100 L water' && !ip.asApplied && dil && water && dil / water > conc) cf = r2(dil / water, 2);
+        var cf = basis === 'per 100 L water' && !ip.asApplied ? X : 1;
+        var need = dil && water ? Math.max(r2(dil / water, 2), 1) : null;
         var wt = water ? Math.round(water * ha) : null;
         var uf = (ip.unit === 'mL' || ip.unit === 'g') ? 0.001 : 1;
         var d = Number(ip.dose) || 0, q = null;
@@ -41,7 +58,7 @@
         else if (basis === '% v/v') q = wt != null ? d / 100 * wt : null;
         if (q != null) q = r2(q, 3);
         var pr = (L.prices || {})[p.code];
-        out.push({ block: b.code, crop: b.crop, ha: ha, water: water, dilute: dil, cf: cf, waterTotal: wt, prod: p.code, name: p.name, unit: p.unit,
+        out.push({ block: b.code, crop: b.crop, ha: ha, water: water, dilute: dil, cf: cf, need: need, pct: need && basis === 'per 100 L water' && !ip.asApplied ? Math.round(cf / need * 100) : null, waterTotal: wt, prod: p.code, name: p.name, unit: p.unit,
           dose: d, basis: basis, doseUnit: ip.unit, dose100: basis === 'per 100 L water' ? r2(d * cf, 1) : null, qty: q,
           price: pr ? pr.price : null, priceSrc: pr ? pr.src : '', cost: pr && q != null ? r2(q * pr.price, 2) : null, pest: ip.pest });
       });
@@ -134,7 +151,13 @@
     var cfs = {}, noTrv = [];
     lines.forEach(function (l) { if (l.basis === 'per 100 L water') cfs[l.cf] = 1; if (!l.dilute && noTrv.indexOf(l.block) < 0) noTrv.push(l.block); });
     if (noTrv.length) add('warn', 'No tree row volume (TRV) for ' + noTrv.join(', ') + ' – measure it on the TRV tab, otherwise the dose is not adjusted (×1).');
-    if (Object.keys(cfs).length > 1) add('info', 'The blocks need different strengths (' + Object.keys(cfs).map(function (x) { return '×' + x; }).join(', ') + ') – the sheet shows a separate tank mix for each group of blocks.');
+    // one tank strength for all blocks: flag blocks that get too little or too much compared with what their TRV needs
+    var lo = (L.settings && L.settings.strLo) || 85, hi = (L.settings && L.settings.strHi) || 115, seenB = {};
+    lines.forEach(function (l) {
+      if (l.pct == null || seenB[l.block]) return; seenB[l.block] = 1;
+      if (l.pct < lo) add('red', 'TOO WEAK on ' + l.block + ': tank ×' + l.cf + ' gives ' + l.pct + '% of what its TRV needs (×' + l.need + ') – below the ' + lo + '% limit. Spray it separately or raise the strength.');
+      else if (l.pct > hi) add('red', 'TOO STRONG on ' + l.block + ': tank ×' + l.cf + ' gives ' + l.pct + '% of what its TRV needs (×' + l.need + ') – above the ' + hi + '% limit. Spray it separately or lower the strength.');
+    });
     // withholding vs harvest
     var planned = ins.planned;
     if (planned) lines.forEach(function (l) {
