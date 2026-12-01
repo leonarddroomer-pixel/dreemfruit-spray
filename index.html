@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1f4e3d">
+<title>dreemFRUIT Sprays</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--g:#1f4e3d;--g2:#2f6f58;--bg:#f5f3ef;--line:#e4ded6;--mut:#7a7269;--red:#b3261e;--amb:#a15c00;--ok:#2e7d32}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.4 -apple-system,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:#222}
+header{position:sticky;top:0;z-index:5;background:var(--g);color:#fff;display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
+header b{font-size:17px;flex:1}
+header .st{font-size:12px;opacity:.85}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px 10px;background:#fff;border-bottom:1px solid var(--line);position:sticky;top:46px;z-index:4}
+nav button{flex:none;border:1px solid var(--line);background:#fff;border-radius:18px;padding:7px 12px;font:inherit;font-size:14px}
+nav button.on{background:var(--g);color:#fff;border-color:var(--g)}
+main{padding:12px;max-width:960px;margin:0 auto}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 8px}
+h3{font-size:14px;margin:12px 0 6px;color:var(--g)}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 3px}
+input,select,textarea{width:100%;font:inherit;padding:9px;border:1px solid #cfc8bf;border-radius:9px;background:#fff}
+textarea{min-height:60px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1;min-width:120px}
+.btn{border:1px solid #cfc8bf;background:#fff;border-radius:10px;padding:10px 14px;font:inherit;cursor:pointer}
+.btn.pri{background:var(--g);border-color:var(--g);color:#fff}
+.btn.red{color:var(--red)}
+.btn:disabled{opacity:.5}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.small{font-size:12.5px;color:var(--mut)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid #cfc8bf;border-radius:16px;padding:6px 10px;background:#fff;font-size:14px;cursor:pointer}
+.chip.on{background:#e5f4e4;border-color:var(--ok);font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:6px 5px;border-bottom:1px solid #f0ece6;vertical-align:top}
+th{font-size:12px;color:var(--mut);font-weight:600}
+td.n,th.n{text-align:right}
+.tw{overflow-x:auto}
+.w{padding:7px 9px;border-radius:8px;margin:5px 0;font-size:13.5px}
+.w.stop{background:#fbebeb;color:var(--red)}.w.warn{background:#f9eeda;color:#6b4300}.w.info{background:#eef3f8;color:#294a6b}
+.pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#eee}
+.pill.Draft{background:#eee}.pill.Issued{background:#f9eeda}.pill.Done{background:#e5f4e4}
+.list .it{padding:10px 0;border-bottom:1px solid #f0ece6;cursor:pointer}
+.list .it:last-child{border-bottom:0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-bottom:12px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px}
+.kpi .v{font-size:22px;font-weight:700}.kpi.warn .v{color:var(--amb)}
+.prod{border:1px solid var(--line);border-radius:10px;padding:10px;margin:8px 0}
+.empty{color:var(--mut);padding:10px 0}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#222;color:#fff;padding:10px 16px;border-radius:10px;display:none;z-index:9;max-width:90%}
+.login{max-width:420px;margin:30px auto}
+.who{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.who button{padding:14px;border:1px solid var(--line);border-radius:12px;background:#fff;font:inherit;text-align:left}
+.who button small{display:block;color:var(--mut)}
+@media print{header,nav,.noprint{display:none!important}main{padding:0}.card{border:0}}
+</style>
+</head>
+<body>
+<header><b>dreemFRUIT Sprays</b><span class="st" id="st"></span><button class="btn" style="padding:5px 9px" id="syncbtn" onclick="App.sync(true)">⟳</button></header>
+<nav id="nav" style="display:none"></nav>
+<main id="main"><div class="card">Loading…</div></main>
+<div id="toast"></div>
+<script src="config.js"></script>
+<script src="calc.js"></script>
+<script>
+/* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
+var VERSION = 'spray-v1';
+var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
+function today() { var d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); }
+function dmy(iso) { return iso ? String(iso).slice(8, 10) + '/' + String(iso).slice(5, 7) + '/' + String(iso).slice(0, 4) : ''; }
+function n(x, d) { return x == null || x === '' || isNaN(x) ? '–' : Number(x).toLocaleString('en-GB', { maximumFractionDigits: d == null ? 2 : d }); }
+function R(x) { return x == null ? '–' : 'R ' + Number(x).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
+/* ---------------- Store: the only code that talks to the backend ---------------- */
+var Store = {
+  get: function (k, def) { try { var v = localStorage.getItem('sp_' + k); return v ? JSON.parse(v) : def; } catch (e) { return def; } },
+  set: function (k, v) { try { localStorage.setItem('sp_' + k, JSON.stringify(v)); return true; } catch (e) { toast('Phone storage is full – send waiting records first.'); return false; } },
+  post: function (body) {
+    return fetch(SYNC_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); }).then(function (d) { if (d.error) throw new Error(d.error); return d; });
+  },
+  call: function (action, extra) { var s = App.session || {}; var b = { action: action, user: s.code, pin: s.pin }; for (var k in extra) b[k] = extra[k]; return Store.post(b); },
+  queue: function (action, payload, label) { var q = Store.get('outbox', []); q.push({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), action: action, payload: payload, label: label, at: new Date().toISOString() }); Store.set('outbox', q); App.status(); }
+};
+
+var App = {
+  session: Store.get('session', null), L: Store.get('lists', null), D: Store.get('data', null), view: 'today', cur: null, busy: false,
+  start: function () {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
+    window.addEventListener('online', function () { App.sync(); });
+    setInterval(function () { App.sync(); }, 120000);
+    if (!App.session) return App.login();
+    App.nav(); App.show('today'); App.sync();
+  },
+  can: function (w) { return App.session && (App.session.can || []).indexOf(w) >= 0; },
+  status: function () {
+    var q = Store.get('outbox', []).length, on = navigator.onLine;
+    $('st').textContent = (on ? '' : 'offline · ') + (q ? q + ' waiting' : (App.L ? 'lists ' + (App.L.at || '').slice(5, 16) : ''));
+  },
+  /* sign in */
+  login: function () {
+    $('nav').style.display = 'none';
+    var users = Store.get('users', []);
+    $('main').innerHTML = '<div class="card login"><h2>Sign in</h2><p class="small">Tap your name, then type your PIN.</p><div class="who" id="who">' +
+      (users.length ? users.map(function (u) { return '<button onclick="App.pick(\'' + esc(u.code) + '\')"><b>' + esc(u.name) + '</b><small>' + esc(u.role) + '</small></button>'; }).join('') : '<p class="small">Loading names…</p>') +
+      '</div><div id="pinbox" style="display:none"><label id="pinlab">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off"><div class="bar"><button class="btn pri" onclick="App.signIn()">Sign in</button></div></div></div>';
+    Store.post({ action: 'users' }).then(function (d) { Store.set('users', d.users); if (!users.length) App.login(); }).catch(function () { if (!users.length) $('who').innerHTML = '<p class="small">No connection. Open the app once with signal to load the names.</p>'; });
+  },
+  pick: function (code) { App._pick = code; var u = Store.get('users', []).filter(function (x) { return x.code === code; })[0]; $('pinbox').style.display = ''; $('pinlab').textContent = 'PIN for ' + (u ? u.name : code); $('pin').focus(); },
+  signIn: function () {
+    var code = App._pick, pin = $('pin').value.trim(); if (!code || !pin) return;
+    Store.post({ action: 'check', user: code, pin: pin }).then(function (d) {
+      App.session = { code: code, pin: pin, name: d.user.name, role: d.user.role, can: d.user.can }; Store.set('session', App.session);
+      App.nav(); App.show('today'); App.sync(true);
+    }).catch(function (e) { toast(e.message); });
+  },
+  logout: function () { if (Store.get('outbox', []).length && !confirm('Records are still waiting to be sent from this phone. Sign out anyway? They stay on the phone.')) return; App.session = null; Store.set('session', null); App.login(); },
+  nav: function () {
+    var t = [['today', 'Today']];
+    if (App.can('draft')) t.push(['new', '+ Instruction']);
+    if (App.can('accept')) t.push(['accept', 'Accept']);
+    if (App.can('calib')) t.push(['calib', 'Calibration']);
+    t.push(['stock', 'Stock']);
+    if (App.can('quote')) t.push(['quotes', 'Quotes']);
+    t.push(['markets', 'Markets'], ['more', '☰']);
+    $('nav').style.display = 'flex';
+    $('nav').innerHTML = t.map(function (x) { return '<button id="nv-' + x[0] + '" onclick="App.show(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('');
+  },
+  show: function (v, arg) {
+    App.view = v;
+    [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
+    if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
+    window.scrollTo(0, 0);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, stock: V.stock, quotes: V.quotes, markets: V.markets, more: V.more })[v](arg);
+    App.status();
+  },
+  /* send waiting records, then refresh lists and data */
+  sync: function (loud) {
+    if (!App.session || App.busy) return Promise.resolve();
+    if (!navigator.onLine) { App.status(); if (loud) toast('No signal – records wait on the phone.'); return Promise.resolve(); }
+    App.busy = true; $('syncbtn').disabled = true;
+    var q = Store.get('outbox', []), sent = 0, failed = [];
+    var step = function () {
+      if (!q.length) return Promise.resolve();
+      var it = q[0];
+      return Store.call(it.action, it.payload).then(function (r) {
+        q.shift(); Store.set('outbox', q); sent++;
+        if (r.notes && r.notes.length) toast(r.notes.join(' '), 7000);
+        if (it.action === 'save' && r.id) App.mapId(it.payload.instr._local, r);
+        return step();
+      }).catch(function (e) {
+        if (/Failed to fetch|NetworkError|Load failed/i.test(e.message)) throw e;
+        failed.push((it.label || it.action) + ': ' + e.message); q.shift(); Store.set('outbox', q);
+        var bad = Store.get('failed', []); bad.push({ it: it, err: e.message }); Store.set('failed', bad); return step();
+      });
+    };
+    return step().then(function () { return Promise.all([Store.call('lists'), Store.call('data')]); }).then(function (r) {
+      App.L = r[0]; App.D = r[1]; Store.set('lists', App.L); Store.set('data', App.D);
+      if (r[0].user) { App.session.can = r[0].user.can; App.session.role = r[0].user.role; Store.set('session', App.session); }
+      if (loud || sent) toast((sent ? sent + ' sent. ' : '') + 'Up to date.');
+      if (failed.length) alert('Not saved:\n' + failed.join('\n') + '\n\nOpen ☰ to see them.');
+      if (['today', 'accept', 'stock', 'markets', 'quotes'].indexOf(App.view) >= 0) App.show(App.view);
+    }).catch(function (e) { if (loud) toast('Could not sync: ' + e.message); if (/PIN|user list/.test(e.message)) App.logout(); })
+      .then(function () { App.busy = false; $('syncbtn').disabled = false; App.status(); });
+  },
+  mapId: function (local, r) { var d = Store.get('drafts', {}); if (local && d[local]) { d[local].id = r.id; d[local].no = r.no; d[local].sentStatus = r.status; Store.set('drafts', d); } },
+  instr: function (id) { return ((App.D || {}).instructions || []).filter(function (o) { return o['Instruction ID'] === id; })[0]; }
+};
+
+/* ---------------- views ---------------- */
+var V = {};
+V.today = function () {
+  var D = App.D || { instructions: [], stock: [] }, L = App.L, ins = D.instructions || [], loc = Store.get('drafts', {});
+  var dr = ins.filter(function (o) { return o.Status === 'Draft'; }), is = ins.filter(function (o) { return o.Status === 'Issued'; }), dn = ins.filter(function (o) { return o.Status === 'Done'; });
+  var short = (D.stock || []).filter(function (s) { return s.need > 0 && s.onHand < s.need; });
+  var due = (L.cals || []).filter(function (c) { return c.due && c.due < today(); });
+  var locals = Object.keys(loc).map(function (k) { return loc[k]; }).filter(function (x) { return !x.id; });
+  var h = '<div class="kpis"><div class="kpi"><div class="small">Drafts</div><div class="v">' + (dr.length + locals.length) + '</div></div>' +
+    '<div class="kpi' + (is.length ? ' warn' : '') + '"><div class="small">Issued – sheet to accept</div><div class="v">' + is.length + '</div></div>' +
+    '<div class="kpi' + (short.length ? ' warn' : '') + '"><div class="small">Short for the next 2 weeks</div><div class="v">' + short.length + '</div></div>' +
+    '<div class="kpi' + (due.length ? ' warn' : '') + '"><div class="small">Calibration due</div><div class="v">' + due.length + '</div></div></div>';
+  var item = function (o, local) {
+    var bl = (o.blocks || []).map(function (b) { return b.block; }).join(', '), pr = (o.products || []).map(function (p) { var x = (L.prods || []).filter(function (q) { return q.code === p.prod; })[0]; return x ? x.name : p.prod; }).join(' + ');
+    var id = local ? o._local : o['Instruction ID'];
+    return '<div class="it" onclick="App.show(\'edit\',\'' + esc(id) + '\')"><span class="pill ' + esc(local ? 'Draft' : o.Status) + '">' + esc(local ? 'Not sent' : o.Status) + '</span> <b>' + esc(local ? (o.no || 'new') : o['Instruction no.']) + '</b> · ' + esc(dmy(local ? o.planned : o['Planned date'])) + '<div>' + esc(bl) + '</div><div class="small">' + esc(pr) + '</div></div>';
+  };
+  h += '<div class="card"><h2>Open instructions</h2><div class="list">' + (locals.map(function (o) { return item(o, true); }).join('') + dr.concat(is).map(function (o) { return item(o); }).join('') || '<div class="empty">Nothing open.</div>') + '</div></div>';
+  if (short.length) h += '<div class="card"><h2>Stock short for the next 2 weeks</h2>' + V.stockTable(short) + '</div>';
+  if (due.length) h += '<div class="card"><h2>Calibration test due</h2>' + due.map(function (c) { return '<div>' + esc(c.code) + ' (' + esc(c.sprayer) + ') – due ' + dmy(c.due) + '</div>'; }).join('') + '</div>';
+  h += '<div class="card"><h2>Accepted in the last 60 days</h2><div class="list">' + (dn.map(function (o) { return '<div class="it" onclick="App.show(\'sheet\',\'' + esc(o['Instruction ID']) + '\')"><span class="pill Done">Done</span> <b>' + esc(o['Instruction no.']) + '</b> · sprayed ' + dmy(o['Sprayed date']) + '<div class="small">' + esc((o.blocks || []).map(function (b) { return b.block; }).join(', ')) + '</div></div>'; }).join('') || '<div class="empty">None.</div>') + '</div></div>';
+  $('main').innerHTML = h;
+};
+
+/* ---- instruction editor ---- */
+var E = null; // instruction being edited: {_local, id, no, status, planned, cal, stage, operator, recBy, weatherTick, notes, progRef, blocks:[], products:[]}
+V.newIns = function () { E = { _local: 'L' + Date.now(), planned: today(), cal: '', stage: '', operator: '', recBy: (App.L.settings || {}).recSpray || '', weatherTick: true, notes: '', blocks: [], products: [] }; V.editor(); };
+V.edit = function (id) {
+  var loc = Store.get('drafts', {});
+  if (loc[id]) { E = JSON.parse(JSON.stringify(loc[id])); return V.editor(); }
+  var o = App.instr(id); if (!o) return toast('Not found.');
+  if (o.Status === 'Done') return V.sheet(id);
+  E = { _local: 'S' + id, id: id, no: o['Instruction no.'], status: o.Status, planned: o['Planned date'] || today(), cal: o['Calibration code'] || '', stage: o['Growth stage'] || '', operator: o['Operator'] || '',
+    recBy: o['Recommended by (person code)'] || (App.L.settings || {}).recSpray || '', weatherTick: o['Weather on sheet (Yes = from station)'] !== 'No', notes: o['Notes'] || '', progRef: o['Programme ref'] || '',
+    blocks: (o.blocks || []).map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: (o.products || []).map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis || 'per 100 L water', unit: p.unit || 'mL', pest: p.pest || '', asApplied: p.asApplied === 'Yes' }; }) };
+  if (o.Status === 'Issued' && !App.can('issue')) return V.sheet(id);
+  V.editor();
+};
+V.editor = function () {
+  var L = App.L, B = {}; L.blocks.forEach(function (b) { B[b.code] = b; });
+  var crops = {}; E.blocks.forEach(function (b) { if (B[b.block]) crops[B[b.block].crop] = 1; }); var cropList = Object.keys(crops);
+  var cultivars = {}; L.blocks.forEach(function (b) { if (b.ha) (cultivars[b.crop + ' · ' + b.cultivar] = cultivars[b.crop + ' · ' + b.cultivar] || []).push(b.code); });
+  var sel = {}; E.blocks.forEach(function (b) { sel[b.block] = 1; });
+  var h = '<div class="card"><h2>' + (E.no ? 'Instruction ' + esc(E.no) : 'New spray instruction') + (E.status ? ' <span class="pill ' + E.status + '">' + E.status + '</span>' : '') + '</h2>';
+  h += '<div class="row"><div><label>Planned date</label><input type="date" value="' + esc(E.planned) + '" onchange="E.planned=this.value;V.editor()"></div><div><label>Growth stage</label><input value="' + esc(E.stage) + '" onchange="E.stage=this.value" placeholder="e.g. full bloom"></div></div>';
+  h += '<h3>1. Where</h3><label>Tap a cultivar to add its blocks, or tap single blocks</label><div class="chips">' + Object.keys(cultivars).sort().map(function (k) {
+    var all = cultivars[k].every(function (c) { return sel[c]; }); return '<span class="chip' + (all ? ' on' : '') + '" onclick="V.cult(\'' + esc(k) + '\')">' + esc(k.split(' · ')[1]) + '</span>'; }).join('') + '</div>';
+  h += '<label>Blocks</label><div class="chips">' + L.blocks.filter(function (b) { return b.ha; }).map(function (b) { return '<span class="chip' + (sel[b.code] ? ' on' : '') + '" onclick="V.blk(\'' + esc(b.code) + '\')">' + esc(b.code) + ' <span class="small">' + n(b.ha, 2) + '</span></span>'; }).join('') + '</div>';
+  var ha = E.blocks.reduce(function (a, b) { return a + (B[b.block] ? B[b.block].ha : 0); }, 0);
+  h += '<p class="small">' + E.blocks.length + ' blocks · ' + n(ha, 3) + ' ha' + (cropList.length ? ' · ' + cropList.join(', ') : '') + '</p>';
+  var cals = L.cals.filter(function (c) { return !c.to || c.to >= today(); });
+  h += '<h3>2. Sprayer setting (calibration)</h3><select onchange="E.cal=this.value;V.editor()"><option value="">Pick…</option>' + cals.map(function (c) {
+    return '<option value="' + esc(c.code) + '"' + (E.cal === c.code ? ' selected' : '') + '>' + esc(c.code + ' – ' + c.sprayer + ' / ' + c.tractor + ' · ' + (c.out || '?') + ' L/min @ ' + (c.speed || '?') + ' km/h · ' + (c.tank || '?') + ' L tank') + '</option>'; }).join('') + '</select>';
+  h += '<h3>3. Products and doses</h3>';
+  E.products.forEach(function (p, i) {
+    var pr = L.prods.filter(function (x) { return x.code === p.prod; })[0] || { name: p.prod };
+    var pests = SprayCalc.pestsFor(p.prod, cropList, L);
+    var lr = cropList.length ? SprayCalc.label(p.prod, cropList[0], L, p.basis) : null;
+    h += '<div class="prod"><div class="bar" style="margin:0"><b style="flex:1">' + esc(pr.name) + '</b><span class="small">' + esc(pr.ai || '') + '</span><button class="btn red" onclick="E.products.splice(' + i + ',1);V.editor()">Remove</button></div>' +
+      '<div class="row"><div><label>Dose' + (lr ? ' (label ' + n(lr.min) + (lr.max !== lr.min ? '–' + n(lr.max) : '') + ' ' + esc(lr.unit) + ')' : '') + '</label><input type="number" inputmode="decimal" step="any" value="' + esc(p.dose) + '" onchange="E.products[' + i + '].dose=this.value;V.editor()"></div>' +
+      '<div><label>Unit</label><select onchange="E.products[' + i + '].unit=this.value;V.editor()">' + ['mL', 'g', 'L', 'kg'].map(function (u) { return '<option' + (p.unit === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></div>' +
+      '<div><label>Per</label><select onchange="E.products[' + i + '].basis=this.value;V.editor()">' + ['per 100 L water', 'per ha', 'per ha wetted strip', 'per tree', '% v/v'].map(function (u) { return '<option' + (p.basis === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></div></div>' +
+      '<label>Target pest (only what ' + esc(pr.name) + ' is registered for' + (cropList.length ? ' on ' + cropList.join(', ') : '') + ')</label>' +
+      (pests.length ? '<select onchange="E.products[' + i + '].pest=this.value;V.editor()"><option value="">Pick…</option>' + pests.map(function (t) { return '<option value="' + esc(t.id) + '"' + (p.pest === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select>' : '<div class="w stop">Not on Label Rates for ' + esc(cropList.join(', ') || 'these blocks') + ' – add the label row in Master Data first.</div>') +
+      '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"' + (p.asApplied ? ' checked' : '') + ' onchange="E.products[' + i + '].asApplied=this.checked;V.editor()"> Dose is as applied (no concentrate factor)</label></div>';
+  });
+  h += '<label>Add a product (search trade name or active)</label><input id="psearch" placeholder="e.g. Delegate or spinetoram" oninput="V.psearch(this.value)"><div id="pres" class="list"></div>';
+  h += '<h3>4. Who</h3><div class="row"><div><label>Recommended by</label><select onchange="E.recBy=this.value">' + L.people.map(function (p) { return '<option value="' + esc(p.code) + '"' + (E.recBy === p.code ? ' selected' : '') + '>' + esc(p.name + (p.role ? ' (' + p.role + ')' : '')) + '</option>'; }).join('') + '</select></div>' +
+    '<div><label>Operator (driver), if known</label><select onchange="E.operator=this.value"><option value="">On the sheet</option>' + L.people.map(function (p) { return '<option value="' + esc(p.code) + '"' + (E.operator === p.code ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>';
+  h += '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" style="width:auto"' + (E.weatherTick ? ' checked' : '') + ' onchange="E.weatherTick=this.checked"> Fill wind, temperature and rain from the weather station (driver does not write them)</label>';
+  h += '<label>Notes</label><textarea onchange="E.notes=this.value">' + esc(E.notes) + '</textarea></div>';
+  // calculation
+  var lines = SprayCalc.lines(E, L), mix = SprayCalc.mix(E, L, lines), W = SprayCalc.warnings(E, L, lines, (App.D || {}).stock, today());
+  h += '<div class="card"><h2>Calculation</h2>' + V.calcHtml(lines, mix) + '<h3>Checks</h3>' + (W.length ? W.map(function (w) { return '<div class="w ' + w.level + '">' + esc(w.text) + '</div>'; }).join('') : '<div class="w info">No warnings.</div>') + '</div>';
+  var stop = W.some(function (w) { return w.level === 'stop'; });
+  h += '<div class="card noprint"><div class="bar" style="margin:0">' +
+    (App.can('draft') ? '<button class="btn" onclick="V.save(\'Draft\')">Save draft</button>' : '') +
+    (App.can('issue') ? '<button class="btn pri"' + (stop ? ' disabled title="Fix the red checks first"' : '') + ' onclick="V.save(\'Issued\')">Issue</button>' : '') +
+    (E.id ? '<button class="btn" onclick="App.show(\'sheet\',\'' + esc(E.id) + '\')">Spray sheet</button>' : '') +
+    (E.id && App.can('cancel') ? '<button class="btn red" onclick="V.cancel()">Cancel instruction</button>' : '') +
+    (!E.id ? '<button class="btn red" onclick="V.discard()">Discard</button>' : '') + '</div>' +
+    (stop ? '<p class="small">Fix the red checks before issuing.</p>' : '') + '</div>';
+  $('main').innerHTML = h;
+};
+V.cult = function (k) {
+  var codes = App.L.blocks.filter(function (b) { return b.ha && b.crop + ' · ' + b.cultivar === k; }).map(function (b) { return b.code; });
+  var all = codes.every(function (c) { return E.blocks.some(function (b) { return b.block === c; }); });
+  if (all) E.blocks = E.blocks.filter(function (b) { return codes.indexOf(b.block) < 0; });
+  else codes.forEach(function (c) { if (!E.blocks.some(function (b) { return b.block === c; })) E.blocks.push({ block: c }); });
+  if (!E.cal) { var b = App.L.blocks.filter(function (x) { return x.code === codes[0]; })[0]; if (b && b.defCal) E.cal = b.defCal; }
+  V.editor();
+};
+V.blk = function (c) {
+  var i = E.blocks.map(function (b) { return b.block; }).indexOf(c);
+  if (i >= 0) E.blocks.splice(i, 1); else { E.blocks.push({ block: c }); if (!E.cal) { var b = App.L.blocks.filter(function (x) { return x.code === c; })[0]; if (b && b.defCal) E.cal = b.defCal; } }
+  V.editor();
+};
+V.psearch = function (t) {
+  t = t.trim().toLowerCase(); if (t.length < 2) { $('pres').innerHTML = ''; return; }
+  var act = App.L.actives || {};
+  var hits = App.L.prods.filter(function (p) { return (p.name + ' ' + p.code + ' ' + p.ai + ' ' + (act[p.code] || []).map(function (a) { return a.ai; }).join(' ')).toLowerCase().indexOf(t) >= 0; }).slice(0, 12);
+  $('pres').innerHTML = hits.map(function (p) { return '<div class="it" onclick="V.addProd(\'' + esc(p.code) + '\')"><b>' + esc(p.name) + '</b> <span class="small">' + esc(p.ai || '') + ' · ' + esc(p.type || '') + '</span></div>'; }).join('') || '<div class="empty">Not on the Products list.</div>';
+};
+V.addProd = function (code) {
+  var crops = {}; E.blocks.forEach(function (b) { var x = App.L.blocks.filter(function (y) { return y.code === b.block; })[0]; if (x) crops[x.crop] = 1; });
+  var lr = (App.L.labels || []).filter(function (r) { return r.prod === code && crops[r.crop]; })[0];
+  var pests = SprayCalc.pestsFor(code, Object.keys(crops), App.L);
+  E.products.push({ prod: code, dose: lr ? lr.max : '', basis: lr ? lr.basis : 'per 100 L water', unit: lr ? lr.unit : 'mL', pest: pests.length === 1 ? pests[0].id : '', asApplied: false });
+  V.editor();
+};
+V.calcHtml = function (lines, mix) {
+  if (!lines.length) return '<div class="empty">Pick blocks, a calibration and products.</div>';
+  var seen = {}, wb = lines.filter(function (l) { if (seen[l.block]) return false; seen[l.block] = 1; return true; });
+  var h = '<div class="tw"><table><tr><th>Block</th><th class="n">ha</th><th class="n">Water L/ha</th><th class="n">Dilute L/ha</th><th class="n">Factor</th><th class="n">Water L</th></tr>' +
+    wb.map(function (l) { return '<tr><td>' + esc(l.block) + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.dilute, 0) + '</td><td class="n">' + (l.cf !== 1 ? '×' + l.cf : '–') + '</td><td class="n">' + n(l.waterTotal, 0) + '</td></tr>'; }).join('') + '</table></div>';
+  h += '<p><b>' + n(mix.water, 0) + ' L water</b> = ' + (mix.full != null ? mix.full + ' full tank' + (mix.full === 1 ? '' : 's') + ' of ' + n(mix.tank, 0) + ' L' + (mix.last ? ' + last tank of ' + n(mix.last, 0) + ' L' : '') : 'tank size unknown') + '</p>';
+  h += '<div class="tw"><table><tr><th>Mix order · product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th><th class="n">Cost</th></tr>' +
+    mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '. ' + esc(m.name) + '</td><td class="n">' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td><td class="n">' + (m.priced ? R(m.cost) : 'no price') + '</td></tr>'; }).join('') +
+    '<tr><th colspan="4">Cost of this spray' + (mix.costHa ? ' (' + R(mix.costHa) + ' per ha)' : '') + '</th><th class="n">' + R(mix.cost) + '</th></tr></table></div>';
+  return h;
+};
+V.save = function (status) {
+  if (status === 'Issued' && !confirm('Issue this instruction? It gets a number and can be printed for the driver.')) return;
+  var x = JSON.parse(JSON.stringify(E)); x.status = status;
+  x.blocks = x.blocks.map(function (b) { var bl = App.L.blocks.filter(function (y) { return y.code === b.block; })[0]; return { block: b.block, ha: b.ha || (bl && bl.ha), water: b.water || '' }; });
+  var d = Store.get('drafts', {}); d[x._local] = x; Store.set('drafts', d);
+  Store.queue('save', { instr: x }, (x.no || 'New instruction') + ' (' + status + ')');
+  toast(status === 'Issued' ? 'Issued – sending…' : 'Draft saved.');
+  App.sync().then(function () {
+    var dd = Store.get('drafts', {}), me = dd[x._local];
+    if (me && me.id && !Store.get('outbox', []).length) { delete dd[x._local]; Store.set('drafts', dd); if (status === 'Issued') return App.show('sheet', me.id); }
+    App.show('today');
+  });
+};
+V.discard = function () { if (!confirm('Discard this instruction?')) return; var d = Store.get('drafts', {}); delete d[E._local]; Store.set('drafts', d); App.show('today'); };
+V.cancel = function () { var r = prompt('Reason for cancelling ' + E.no + '?'); if (r == null) return; Store.queue('cancel', { id: E.id, reason: r }, 'Cancel ' + E.no); App.sync(true).then(function () { App.show('today'); }); };
+
+/* ---- printable spray sheet (works offline from the phone's own calculation) ---- */
+V.sheet = function (id) {
+  var o = App.instr(id); if (!o) return toast('Sync first – instruction not on this phone yet.');
+  var L = App.L, P = {}; L.prods.forEach(function (p) { P[p.code] = p; });
+  var ins = { cal: o['Calibration code'], planned: o['Planned date'], blocks: o.blocks.map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: o.products.map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis, unit: p.unit, pest: p.pest, asApplied: p.asApplied === 'Yes' }; }) };
+  var lines = SprayCalc.lines(ins, L), mix = SprayCalc.mix(ins, L, lines), cal = L.cals.filter(function (c) { return c.code === ins.cal; })[0] || {};
+  var person = function (c) { var p = L.people.filter(function (x) { return x.code === c; })[0]; return p ? p.name : c || ''; };
+  var pestName = function (pid) { var t = L.pests.filter(function (x) { return x.id === pid; })[0]; return t ? t.name : pid; };
+  var reentry = Math.max.apply(null, ins.products.map(function (p) { return (P[p.prod] || {}).reentry || 0; }));
+  var station = o['Weather on sheet (Yes = from station)'] === 'Yes';
+  var h = '<div class="card"><div class="bar noprint" style="margin:0 0 10px"><button class="btn pri" onclick="window.print()">🖨 Print / save as PDF</button>' + (o.Status !== 'Done' && App.can('issue') ? '<button class="btn" onclick="App.show(\'edit\',\'' + esc(id) + '\')">Edit</button>' : '') + (o.Status === 'Issued' && App.can('accept') ? '<button class="btn" onclick="App.show(\'acc\',\'' + esc(id) + '\')">Accept signed sheet</button>' : '') + '</div>' +
+    '<h2>dreemFRUIT spray instruction ' + esc(o['Instruction no.']) + ' <span class="pill ' + esc(o.Status) + '">' + esc(o.Status) + '</span></h2>' +
+    '<table><tr><td><b>Planned</b> ' + dmy(o['Planned date']) + '</td><td><b>Sprayer / tractor</b> ' + esc((cal.sprayer || '') + ' / ' + (cal.tractor || '')) + '</td><td><b>Setting</b> ' + esc(cal.code || '') + ' · ' + n(cal.out) + ' L/min @ ' + n(cal.speed) + ' km/h</td></tr>' +
+    '<tr><td><b>Recommended by</b> ' + esc(person(o['Recommended by (person code)'])) + '</td><td><b>Issued by</b> ' + esc(person(o['Issued by'])) + ' ' + dmy(o['Issue date']) + '</td><td><b>Growth stage</b> ' + esc(o['Growth stage'] || '') + '</td></tr></table>' +
+    '<h3>Blocks</h3>' + V.calcHtml(lines, mix).replace(/<th class="n">Cost<\/th>/, '<th class="n">Cost</th>') +
+    '<h3>Products, targets and safety</h3><table><tr><th>Product</th><th>Active</th><th>Dose</th><th>Target</th><th>Withholding</th><th>PPE</th></tr>' +
+    ins.products.map(function (p) { var x = P[p.prod] || {}; return '<tr><td>' + esc(x.name || p.prod) + '<div class="small">Reg. ' + esc(x.reg || '–') + '</div></td><td>' + esc(x.ai || '') + '</td><td>' + n(p.dose) + ' ' + esc(p.unit) + ' ' + esc(p.basis) + '</td><td>' + esc(pestName(p.pest)) + '</td><td>' + (x.days ? x.days + ' days' : '–') + '</td><td>' + esc(x.ppe || '') + '</td></tr>'; }).join('') + '</table>' +
+    '<p><b>Re-entry:</b> ' + (reentry ? reentry + ' hours after spraying' : 'see label') + '. Water first, then products in the mixing order above.</p>' +
+    (o['Notes'] ? '<p><b>Notes:</b> ' + esc(o['Notes']) + '</p>' : '') +
+    '<h3>Driver fills in</h3><table>' +
+    '<tr><td style="width:50%">Date sprayed: ______________</td><td>Start time: ________ End time: ________</td></tr>' +
+    '<tr><td>Tanks used: ________</td><td>Operator name: ______________________</td></tr>' +
+    (station ? '<tr><td colspan="2">Weather: filled in from the weather station.</td></tr>' : '<tr><td>Wind (km/h): ________ Temperature (°C): ________</td><td>Rain / other: ______________</td></tr>') +
+    '<tr><td colspan="2">Blocks NOT finished (and why): ________________________________________________</td></tr>' +
+    '<tr><td colspan="2" style="padding-top:22px">Operator signature: ______________________ &nbsp; Foreman signature: ______________________</td></tr></table>' +
+    (o.Status === 'Done' ? '<h3>Accepted</h3><p>Sprayed ' + dmy(o['Sprayed date']) + ' ' + esc(o['Start time'] || '') + '–' + esc(o['End time'] || '') + ' by ' + esc(person(o['Operator'])) + '. Wind ' + esc(o['Wind (km/h)'] || '–') + ' km/h, ' + esc(o['Temp (°C)'] || '–') + ' °C. Accepted by ' + esc(person(o['Accepted by'])) + ' ' + esc(o['Accepted at'] || '') + (o['Signed sheet (Drive link)'] ? ' · <a href="' + esc(o['Signed sheet (Drive link)']) + '" target="_blank">signed sheet</a>' : '') + '</p>' : '') +
+    '</div>';
+  $('main').innerHTML = h;
+};
+
+/* ---- accept at filing ---- */
+V.accept = function () {
+  var is = ((App.D || {}).instructions || []).filter(function (o) { return o.Status === 'Issued'; });
+  $('main').innerHTML = '<div class="card"><h2>Accept a signed spray sheet</h2><p class="small">Pick the sheet the driver handed in.</p><div class="list">' +
+    (is.map(function (o) { return '<div class="it" onclick="App.show(\'acc\',\'' + esc(o['Instruction ID']) + '\')"><b>' + esc(o['Instruction no.']) + '</b> · planned ' + dmy(o['Planned date']) + '<div class="small">' + esc(o.blocks.map(function (b) { return b.block; }).join(', ')) + '</div></div>'; }).join('') || '<div class="empty">No issued instructions waiting.</div>') + '</div></div>';
+};
+var A = null;
+V.acc = function (id) {
+  var o = App.instr(id); if (!o) return;
+  A = { id: id, date: o['Planned date'] || today(), start: '', end: '', tanks: '', operator: o['Operator'] || '', wind: '', temp: '', rain: '', weatherNotes: '', blocks: o.blocks.map(function (b) { return { block: b.block, done: 'Yes', haDone: '' }; }), photo: null };
+  V.accForm(o);
+};
+V.accForm = function (o) {
+  o = o || App.instr(A.id); var L = App.L, station = o['Weather on sheet (Yes = from station)'] === 'Yes';
+  var h = '<div class="card"><h2>Accept ' + esc(o['Instruction no.']) + '</h2><p class="small">Type what the driver wrote on the signed sheet, then add a photo of it.</p>' +
+    '<div class="row"><div><label>Date sprayed</label><input type="date" value="' + esc(A.date) + '" onchange="A.date=this.value"></div><div><label>Start time</label><input type="time" value="' + esc(A.start) + '" onchange="A.start=this.value"></div><div><label>End time</label><input type="time" value="' + esc(A.end) + '" onchange="A.end=this.value"></div></div>' +
+    '<div class="row"><div><label>Tanks used</label><input type="number" inputmode="decimal" step="any" value="' + esc(A.tanks) + '" onchange="A.tanks=this.value"></div><div><label>Operator (driver)</label><select onchange="A.operator=this.value"><option value="">Pick…</option>' + L.people.map(function (p) { return '<option value="' + esc(p.code) + '"' + (A.operator === p.code ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>' +
+    (station ? '<p class="small">Wind, temperature and rain come from the weather station.</p>' : '<div class="row"><div><label>Wind (km/h)</label><input type="number" inputmode="decimal" value="' + esc(A.wind) + '" onchange="A.wind=this.value"></div><div><label>Temperature (°C)</label><input type="number" inputmode="decimal" value="' + esc(A.temp) + '" onchange="A.temp=this.value"></div><div><label>Rain (mm)</label><input type="number" inputmode="decimal" value="' + esc(A.rain) + '" onchange="A.rain=this.value"></div></div>') +
+    '<label>Weather / other notes</label><input value="' + esc(A.weatherNotes) + '" onchange="A.weatherNotes=this.value">' +
+    '<h3>Blocks</h3>' + A.blocks.map(function (b, i) { return '<div class="row" style="align-items:end"><div><b>' + esc(b.block) + '</b></div><div><select onchange="A.blocks[' + i + '].done=this.value;V.accForm()">' + ['Yes', 'Partial', 'No'].map(function (x) { return '<option' + (b.done === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' + (b.done === 'Partial' ? '<div><input type="number" step="any" placeholder="ha done" value="' + esc(b.haDone) + '" onchange="A.blocks[' + i + '].haDone=this.value"></div>' : '<div></div>') + '</div>'; }).join('') +
+    '<h3>Photo of the signed sheet</h3><input type="file" accept="image/*" capture="environment" onchange="V.photo(this,function(p){A.photo=p;$(\'phok\').textContent=\'Photo ready (\'+Math.round(p.b64.length*0.75/1024)+\' KB)\'})"><p class="small" id="phok">' + (A.photo ? 'Photo ready' : 'No photo yet') + '</p>' +
+    '<div class="bar"><button class="btn pri" onclick="V.accSend()">Accept</button><button class="btn" onclick="App.show(\'accept\')">Back</button></div></div>';
+  $('main').innerHTML = h;
+};
+V.photo = function (input, cb) {
+  var f = input.files && input.files[0]; if (!f) return;
+  var img = new Image(), url = URL.createObjectURL(f);
+  img.onload = function () {
+    var max = 1600, s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+    c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    cb({ name: f.name, mime: 'image/jpeg', b64: c.toDataURL('image/jpeg', 0.72).split(',')[1] }); URL.revokeObjectURL(url);
+  };
+  img.src = url;
+};
+V.accSend = function () {
+  var o = App.instr(A.id), station = o['Weather on sheet (Yes = from station)'] === 'Yes';
+  var miss = []; if (!A.date) miss.push('date'); if (!A.start || !A.end) miss.push('start and end time'); if (!A.operator) miss.push('operator');
+  if (!station && (A.wind === '' || A.temp === '')) miss.push('wind and temperature'); if (!A.photo) miss.push('photo of the signed sheet');
+  if (miss.length) return toast('Still needed: ' + miss.join(', ') + '.', 6000);
+  Store.queue('accept', { acc: A }, 'Accept ' + o['Instruction no.']);
+  o.Status = 'Done'; Store.set('data', App.D);
+  toast('Accepted – sending…'); App.sync(true).then(function () { App.show('today'); });
+};
+
+/* ---- calibration test ---- */
+V.calib = function () {
+  var L = App.L, T = V._t = V._t || { date: today(), cal: '', out: '', speed: '', result: 'Pass', notes: '', photo: null };
+  var c = L.cals.filter(function (x) { return x.code === T.cal; })[0];
+  var dev = c && T.out && c.setOut ? (T.out - c.setOut) / c.setOut * 100 : null;
+  var h = '<div class="card"><h2>Calibration test</h2><p class="small">Fill-up test: measure the output (L/min) and the speed (km/h) at the set gear and RPM.</p>' +
+    '<label>Sprayer setting</label><select onchange="V._t.cal=this.value;V.calib()"><option value="">Pick…</option>' + L.cals.map(function (x) { return '<option value="' + esc(x.code) + '"' + (T.cal === x.code ? ' selected' : '') + '>' + esc(x.code + ' – ' + x.sprayer + ' / ' + x.tractor + ' (set ' + (x.setOut || '?') + ' L/min @ ' + (x.setSpeed || '?') + ' km/h)') + '</option>'; }).join('') + '</select>' +
+    (c ? '<p class="small">Last test ' + dmy(c.last) + ' · next due ' + dmy(c.due) + ' · ' + esc(c.status) + '</p>' : '') +
+    '<div class="row"><div><label>Date</label><input type="date" value="' + esc(T.date) + '" onchange="V._t.date=this.value"></div><div><label>Measured output (L/min)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.out) + '" onchange="V._t.out=this.value;V.calib()"></div><div><label>Measured speed (km/h)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.speed) + '" onchange="V._t.speed=this.value"></div></div>' +
+    (dev != null ? '<div class="w ' + (Math.abs(dev) > 5 ? 'warn' : 'info') + '">Output is ' + n(dev, 1) + '% from the setting (' + c.setOut + ' L/min)' + (Math.abs(dev) > 5 ? ' – more than 5%: check nozzles or pick Fail.' : '.') + '</div>' : '') +
+    '<label>Result</label><select onchange="V._t.result=this.value"><option' + (T.result === 'Pass' ? ' selected' : '') + '>Pass</option><option' + (T.result === 'Fail' ? ' selected' : '') + '>Fail</option></select>' +
+    '<label>Notes</label><input value="' + esc(T.notes) + '" onchange="V._t.notes=this.value">' +
+    '<label>Photo (optional)</label><input type="file" accept="image/*" capture="environment" onchange="V.photo(this,function(p){V._t.photo=p;toast(\'Photo ready\')})">' +
+    '<div class="bar"><button class="btn pri" onclick="V.calSend()">Save test</button></div></div>';
+  $('main').innerHTML = h;
+};
+V.calSend = function () { var T = V._t; if (!T.cal || !T.out || !T.speed) return toast('Pick the setting and type output and speed.'); Store.queue('calib', { test: T }, 'Calibration ' + T.cal); V._t = null; toast('Saved – sending…'); App.sync(); App.show('today'); };
+
+/* ---- stock ---- */
+V.stockTable = function (rows) {
+  var P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
+  return '<div class="tw"><table><tr><th>Product</th><th class="n">On hand</th><th class="n">Need 2 wks</th><th class="n">Short</th><th class="n">Order</th></tr>' + rows.map(function (s) {
+    var p = P[s.code] || { name: s.code, unit: '' }, sh = Math.max(0, s.need - s.onHand), packs = sh && p.pack ? Math.ceil(sh / p.pack) : null;
+    return '<tr><td>' + esc(p.name) + (s.counted == null ? '<div class="small">never counted</div>' : '') + '</td><td class="n">' + n(s.onHand) + ' ' + esc(p.unit) + '</td><td class="n">' + n(s.need) + '</td><td class="n">' + (sh ? '<b>' + n(sh) + '</b>' : '–') + '</td><td class="n">' + (packs ? packs + ' × ' + n(p.pack) + ' ' + esc(p.unit) : sh ? n(sh) + ' ' + esc(p.unit) : '') + '</td></tr>';
+  }).join('') + '</table></div>';
+};
+V.stock = function () {
+  var D = App.D || { stock: [] }, P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
+  var rows = (D.stock || []).filter(function (s) { return P[s.code]; }).sort(function (a, b) { return (b.need - b.onHand) - (a.need - a.onHand); });
+  var h = '<div class="card"><h2>Chemical stock</h2><p class="small">On hand = last count + bought since (Purchases) − used since (accepted sprays). Need = drafts and issued instructions in the next 14 days.</p>' + V.stockTable(rows) + '</div>';
+  if (App.can('count')) h += '<div class="bar"><button class="btn pri" onclick="V.countForm()">Enter a stock count</button></div>';
+  $('main').innerHTML = h;
+};
+V.countForm = function () {
+  var L = App.L, st = L.stores.filter(function (s) { return /chem/i.test(s.type); });
+  var chem = L.prods.filter(function (p) { return !/fertil|foliar/i.test(p.type || ''); }).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+  $('main').innerHTML = '<div class="card"><h2>Stock count</h2><div class="row"><div><label>Store</label><select id="cs">' + st.map(function (s) { return '<option value="' + esc(s.code) + '">' + esc(s.name) + '</option>'; }).join('') + '</select></div><div><label>Date</label><input id="cd" type="date" value="' + today() + '"></div></div>' +
+    '<p class="small">Type only the products you counted. Leave the rest empty.</p><table>' + chem.map(function (p) { return '<tr><td>' + esc(p.name) + '</td><td style="width:120px"><input class="cq" data-c="' + esc(p.code) + '" type="number" inputmode="decimal" step="any"></td><td class="small">' + esc(p.unit) + '</td></tr>'; }).join('') + '</table>' +
+    '<div class="bar"><button class="btn pri" onclick="V.countSend()">Save count</button><button class="btn" onclick="App.show(\'stock\')">Back</button></div></div>';
+};
+V.countSend = function () {
+  var P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
+  var lines = [].map.call(document.querySelectorAll('.cq'), function (i) { return { code: i.dataset.c, qty: i.value }; }).filter(function (l) { return l.qty !== ''; }).map(function (l) { var p = P[l.code]; return { code: l.code, name: p.name, unit: p.unit, qty: l.qty }; });
+  if (!lines.length) return toast('Type at least one count.');
+  Store.queue('count', { count: { store: $('cs').value, date: $('cd').value, lines: lines } }, 'Stock count'); toast('Saved – sending…'); App.sync(); App.show('stock');
+};
+
+/* ---- quotes ---- */
+V.quotes = function () {
+  var L = App.L, F = (App.D || {}).priceFlags || [];
+  $('main').innerHTML = '<div class="card"><h2>Add a supplier quote</h2><p class="small">Quotes are kept in Master Data › Prices. Invoices are compared against the quote valid on the invoice date.</p>' +
+    '<label>Product</label><select id="qp">' + L.prods.slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; }).map(function (p) { return '<option value="' + esc(p.code) + '">' + esc(p.name) + ' (' + esc(p.unit) + ')</option>'; }).join('') + '</select>' +
+    '<div class="row"><div><label>Price R per unit, ex VAT</label><input id="qr" type="number" inputmode="decimal" step="any"></div><div><label>Valid from</label><input id="qf" type="date" value="' + today() + '"></div><div><label>Valid to (optional)</label><input id="qt" type="date"></div></div>' +
+    '<div class="row"><div><label>Supplier</label><select id="qs"><option>KAAPAGRI</option><option>VIKING</option><option>OTHER</option></select></div><div><label>Quote no. / reference</label><input id="qn"></div><div><label>Type</label><select id="qy"><option>Quote</option><option>Estimate</option></select></div></div>' +
+    '<label>Who quoted (and how)</label><input id="qw" placeholder="e.g. Phillip Luff email 1 Dec">' +
+    '<div class="bar"><button class="btn pri" onclick="V.quoteSend()">Save quote</button></div></div>' +
+    '<div class="card"><h2>Invoices more than 3% off the quote</h2>' + (F.length ? '<div class="tw"><table><tr><th>Date</th><th>Product</th><th class="n">Paid</th><th class="n">Quote</th><th class="n">%</th><th class="n">Extra</th></tr>' + F.map(function (f) { return '<tr><td>' + dmy(f.date) + '</td><td>' + esc(f.name) + '<div class="small">' + esc(f.inv) + '</div></td><td class="n">' + n(f.paid) + '</td><td class="n">' + n(f.quote) + '</td><td class="n">' + n(f.pct * 100, 1) + '%</td><td class="n">' + R(f.extra) + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">None.</div>') + '</div>';
+};
+V.quoteSend = function () {
+  var p = App.L.prods.filter(function (x) { return x.code === $('qp').value; })[0];
+  if (!$('qr').value) return toast('Type the price.');
+  Store.queue('quote', { quote: { prod: p.code, unit: p.unit, price: $('qr').value, from: $('qf').value, to: $('qt').value, supplier: $('qs').value, ref: $('qn').value, type: $('qy').value, source: $('qw').value } }, 'Quote ' + p.name);
+  toast('Saved – sending…'); App.sync(); V.quotes();
+};
+
+/* ---- markets (read only) ---- */
+V.markets = function () {
+  var L = App.L, M = ['Local', 'EU', 'UK', 'USA', 'Russia', 'Other export', 'Wine cellar'];
+  $('main').innerHTML = '<div class="card"><h2>Markets per block (' + esc((L.settings || {}).season) + ')</h2><p class="small">Set by Leonard on the hub. The MRL checks use these markets.</p><div class="tw"><table><tr><th>Block</th><th>Cultivar</th>' + M.map(function (m) { return '<th>' + m + '</th>'; }).join('') + '</tr>' +
+    L.blocks.filter(function (b) { return b.ha; }).map(function (b) { var mk = b.markets || []; return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td>' + M.map(function (m) { return '<td>' + (mk.indexOf(m) >= 0 ? '✓' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+};
+
+/* ---- more ---- */
+V.more = function () {
+  var q = Store.get('outbox', []), bad = Store.get('failed', []);
+  $('main').innerHTML = '<div class="card"><h2>' + esc(App.session.name) + '</h2><p class="small">' + esc(App.session.role) + ' · app ' + VERSION + (App.L ? ' · lists ' + esc(App.L.at) : '') + '</p>' +
+    '<div class="bar"><button class="btn" onclick="App.sync(true)">Send now and refresh</button><button class="btn" onclick="V.update()">Update the app</button><button class="btn red" onclick="App.logout()">Sign out</button></div></div>' +
+    '<div class="card"><h2>Waiting to be sent (' + q.length + ')</h2>' + (q.map(function (i) { return '<div>' + esc(i.label || i.action) + ' <span class="small">' + esc(i.at.slice(0, 16).replace('T', ' ')) + '</span></div>'; }).join('') || '<div class="empty">Nothing waiting.</div>') + '</div>' +
+    (bad.length ? '<div class="card"><h2>Not saved (' + bad.length + ')</h2>' + bad.map(function (b) { return '<div class="w stop">' + esc((b.it.label || b.it.action) + ': ' + b.err) + '</div>'; }).join('') + '<div class="bar"><button class="btn" onclick="V.retry()">Try these again</button><button class="btn red" onclick="if(confirm(\'Delete these?\')){Store.set(\'failed\',[]);V.more()}">Delete</button></div></div>' : '');
+};
+V.retry = function () { var bad = Store.get('failed', []), q = Store.get('outbox', []); bad.forEach(function (b) { q.push(b.it); }); Store.set('outbox', q); Store.set('failed', []); App.sync(true).then(V.more); };
+V.update = function () { if (window.caches) caches.keys().then(function (k) { return Promise.all(k.filter(function (x) { return x.indexOf('dfspray-') === 0; }).map(function (x) { return caches.delete(x); })); }).then(function () { location.reload(); }); else location.reload(); };
+
+App.start();
+</script>
+</body>
+</html>
