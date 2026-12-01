@@ -69,7 +69,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v6';
+var VERSION = 'spray-v7';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -296,9 +296,8 @@ V.calcHtml = function (lines, mix) {
   var h = '<div class="tw"><table><tr><th>Block</th><th class="n">ha</th><th class="n">Water L/ha</th><th class="n">Dilute L/ha</th><th class="n">Needs</th><th class="n">Gets</th><th class="n">Water L</th></tr>' +
     wb.map(function (l) { return '<tr><td>' + esc(l.block) + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.dilute, 0) + '</td><td class="n">' + (l.need ? '×' + n(l.need) : '–') + '</td><td class="n">' + (l.pct != null ? l.pct + '%' : '–') + '</td><td class="n">' + n(l.waterTotal, 0) + '</td></tr>'; }).join('') + '</table></div>';
   h += '<p><b>' + n(mix.water, 0) + ' L water</b> = ' + (mix.full != null ? mix.full + ' full tank' + (mix.full === 1 ? '' : 's') + ' of ' + n(mix.tank, 0) + ' L' + (mix.last ? ' + last tank of ' + n(mix.last, 0) + ' L' : '') : 'tank size unknown') + '</p>';
-  h += '<div class="tw"><table><tr><th>Mix order · product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th><th class="n">Cost</th></tr>' +
-    mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '. ' + esc(m.name) + '</td><td class="n">' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td><td class="n">' + (m.priced ? R(m.cost) : 'no price') + '</td></tr>'; }).join('') +
-    '<tr><th colspan="4">Cost of this spray' + (mix.costHa ? ' (' + R(mix.costHa) + ' per ha)' : '') + '</th><th class="n">' + R(mix.cost) + '</th></tr></table></div>';
+  h += '<div class="tw"><table><tr><th>Mix order · product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th></tr>' +
+    mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '. ' + esc(m.name) + '</td><td class="n">' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td></tr>'; }).join('') + '</table></div>';
   return h;
 };
 V.save = function (status) {
