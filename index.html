@@ -69,7 +69,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v5';
+var VERSION = 'spray-v6';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -93,7 +93,7 @@ var Store = {
 var App = {
   session: Store.get('session', null), L: Store.get('lists', null), D: Store.get('data', null), view: 'today', cur: null, busy: false,
   start: function () {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () { });
+    if ('serviceWorker' in navigator) { var hadSW = !!navigator.serviceWorker.controller, reloaded = false; navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadSW && !reloaded) { reloaded = true; location.reload(); } }); navigator.serviceWorker.register('sw.js').then(function (r) { r.update(); }).catch(function () { }); }
     window.addEventListener('online', function () { App.sync(); });
     setInterval(function () { App.sync(); }, 120000);
     if (!App.session) return App.login();
