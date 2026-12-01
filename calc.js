@@ -49,6 +49,14 @@
     return out;
   };
 
+  /** Tree row volume: TRV m³/ha = (tree height − skirt height) × canopy width × 10 000 ÷ row width; dilute L/ha = TRV × dilute factor (L/m³), rounded to 10 L. */
+  C.trv = function (h, skirt, w, row, factor) {
+    h = Number(h); skirt = Number(skirt) || 0; w = Number(w); row = Number(row);
+    if (!(h > 0) || !(w > 0) || !(row > 0)) return null;
+    var t = Math.round((h - skirt) * w * 10000 / row);
+    return { trv: t, dilute: factor > 0 ? Math.round(t * factor / 10) * 10 : null };
+  };
+
   /** Tank mix per product: totals, full tanks, last tank, amount per full / last tank (rounded to the store's jug or scale). */
   C.mix = function (ins, L, lines) {
     var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0], tank = cal && cal.tank;
@@ -122,6 +130,11 @@
       if (l.water == null) add('stop', 'No water volume for ' + l.block + ' – the calibration or the block row width is missing.');
       if (l.dilute && l.water && l.water > l.dilute * 1.5) add('warn', l.block + ': ' + l.water + ' L/ha is far above its dilute volume (' + l.dilute + ' L/ha) – run-off.');
     });
+    // tree row volume: missing measurement, or blocks in one tank that need different strengths
+    var cfs = {}, noTrv = [];
+    lines.forEach(function (l) { if (l.basis === 'per 100 L water') cfs[l.cf] = 1; if (!l.dilute && noTrv.indexOf(l.block) < 0) noTrv.push(l.block); });
+    if (noTrv.length) add('warn', 'No tree row volume (TRV) for ' + noTrv.join(', ') + ' – measure it on the TRV tab, otherwise the dose is not adjusted (×1).');
+    if (Object.keys(cfs).length > 1) add('info', 'The blocks need different strengths (' + Object.keys(cfs).map(function (x) { return '×' + x; }).join(', ') + ') – the sheet shows a separate tank mix for each group of blocks.');
     // withholding vs harvest
     var planned = ins.planned;
     if (planned) lines.forEach(function (l) {
