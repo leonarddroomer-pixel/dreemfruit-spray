@@ -69,7 +69,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v7';
+var VERSION = 'spray-v8';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -129,6 +129,7 @@ var App = {
     if (App.can('calib')) t.push(['calib', 'Calibration']);
     t.push(['stock', 'Stock']);
     if (App.can('quote')) t.push(['quotes', 'Quotes']);
+    if (App.can('cost')) t.push(['costs', 'Costs']);
     t.push(['trv', 'TRV'], ['markets', 'Markets'], ['more', '☰']);
     $('nav').style.display = 'flex';
     $('nav').innerHTML = t.map(function (x) { return '<button id="nv-' + x[0] + '" onclick="App.show(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('');
@@ -138,7 +139,7 @@ var App = {
     [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
     if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
     window.scrollTo(0, 0);
-    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, stock: V.stock, quotes: V.quotes, markets: V.markets, trv: V.trv, more: V.more })[v](arg);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, stock: V.stock, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, more: V.more })[v](arg);
     App.status();
   },
   /* send waiting records, then refresh lists and data */
@@ -534,6 +535,51 @@ V.markets = function () {
   var L = App.L, M = ['Local', 'EU', 'UK', 'USA', 'Russia', 'Other export', 'Wine cellar'];
   $('main').innerHTML = '<div class="card"><h2>Markets per block (' + esc((L.settings || {}).season) + ')</h2><p class="small">Set by Leonard on the hub. The MRL checks use these markets.</p><div class="tw"><table><tr><th>Block</th><th>Cultivar</th>' + M.map(function (m) { return '<th>' + m + '</th>'; }).join('') + '</tr>' +
     L.blocks.filter(function (b) { return b.ha; }).map(function (b) { var mk = b.markets || []; return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td>' + M.map(function (m) { return '<td>' + (mk.indexOf(m) >= 0 ? '✓' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+};
+
+/* ---- costs (Owner / Office): per spray, per block, per product, per month. Figures come from the sheet's Instr Calc (invoice price on or before the spray date, else the quote). ---- */
+V.costs = function () {
+  var F = V._cf = V._cf || { st: 'Done', m: '' };
+  $('main').innerHTML = '<div class="card">Loading costs…</div>';
+  var go = function (lines) {
+    var Lr = lines.filter(function (l) { return (F.st === 'All' || (F.st === 'Done' ? l.st === 'Done' : l.st !== 'Done')) && (!F.m || (l.d || '').slice(0, 7) === F.m); });
+    var months = {}; lines.forEach(function (l) { if (l.d) months[l.d.slice(0, 7)] = 1; });
+    var sum = function (a, k) { return a.reduce(function (s, x) { return s + (x[k] || 0); }, 0); };
+    var S = {}, Bk = {}, Pd = {}, Mo = {}, noPrice = 0;
+    Lr.forEach(function (l) {
+      var s = S[l.id] = S[l.id] || { no: l.no, d: l.d, st: l.st, blocks: {}, lines: [], c: 0 };
+      if (!s.blocks[l.b]) s.blocks[l.b] = l.ha || 0;
+      s.lines.push(l); s.c += l.c || 0; if (!(l.pr > 0) && l.rec !== 'Costing only') noPrice++;
+      var b = Bk[l.b] = Bk[l.b] || { b: l.b, crop: l.crop, ids: {}, c: 0 }; b.ids[l.id] = 1; b.c += l.c || 0;
+      var p = Pd[l.p] = Pd[l.p] || { name: l.name || l.p, unit: l.unit, q: 0, c: 0 }; p.q += l.q || 0; p.c += l.c || 0;
+      var m = Mo[(l.d || '').slice(0, 7) || '?'] = Mo[(l.d || '').slice(0, 7) || '?'] || { ids: {}, c: 0 }; m.ids[l.id] = 1; m.c += l.c || 0;
+    });
+    var sprays = Object.keys(S).map(function (k) { var s = S[k]; s.ha = Object.keys(s.blocks).reduce(function (a, b) { return a + s.blocks[b]; }, 0); return s; }).sort(function (a, b) { return (b.d || '').localeCompare(a.d || ''); });
+    var tot = sum(sprays, 'c'), ha = sum(sprays, 'ha'), BH = {}; App.L.blocks.forEach(function (b) { BH[b.code] = b.ha; });
+    var h = '<div class="card noprint"><h2>Spray costs</h2><div class="row"><div><label>Show</label><select onchange="V._cf.st=this.value;V.costs()">' + [['Done', 'Sprayed (accepted)'], ['Planned', 'Planned (draft + issued)'], ['All', 'All']].map(function (o) { return '<option value="' + o[0] + '"' + (F.st === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
+      '<div><label>Month</label><select onchange="V._cf.m=this.value;V.costs()"><option value="">Whole season</option>' + Object.keys(months).sort().map(function (m) { return '<option value="' + m + '"' + (F.m === m ? ' selected' : '') + '>' + m.slice(5) + '/' + m.slice(0, 4) + '</option>'; }).join('') + '</select></div></div>' +
+      '<p class="small">Price per line = latest invoice on or before the spray date (Purchases), else the quote valid then (Prices). From the spreadsheet\'s Instr Calc, so it matches the hub.</p></div>';
+    h += '<div class="card"><h2>Summary</h2><table>' +
+      '<tr><th>Sprays</th><td class="n">' + sprays.length + '</td></tr><tr><th>Hectares sprayed (sum of each spray)</th><td class="n">' + n(ha, 2) + '</td></tr>' +
+      '<tr><th>Total cost</th><td class="n"><b>' + R(tot) + '</b></td></tr><tr><th>Average per ha per spray</th><td class="n">' + (ha ? R(tot / ha) : '–') + '</td></tr></table>' +
+      (noPrice ? '<div class="w warn">' + noPrice + ' product line(s) have no price – add a quote on the Quotes tab.</div>' : '') +
+      (((App.D || {}).priceFlags || []).length ? '<div class="w warn">' + App.D.priceFlags.length + ' invoice line(s) differ from the quote – see Quotes.</div>' : '') + '</div>';
+    h += '<div class="card"><h2>Per spray</h2>' + (sprays.length ? '<div class="tw"><table><tr><th>No.</th><th>Date</th><th>Blocks</th><th class="n">ha</th><th class="n">Cost</th><th class="n">R/ha</th></tr>' +
+      sprays.map(function (s) { return '<tr><td><b>' + esc(s.no) + '</b><div class="small">' + esc(s.st) + '</div></td><td>' + dmy(s.d) + '</td><td>' + esc(Object.keys(s.blocks).join(', ')) +
+        '<details><summary class="small">products</summary>' + s.lines.reduce(function (a, l) { var k = l.p; var x = a.filter(function (y) { return y.p === k; })[0]; if (!x) a.push(x = { p: k, name: l.name, unit: l.unit, q: 0, c: 0, pr: l.pr }); x.q += l.q || 0; x.c += l.c || 0; return a; }, []).map(function (x) { return '<div class="small">' + esc(x.name) + ': ' + n(x.q, 3) + ' ' + esc(x.unit) + ' × ' + (x.pr > 0 ? R(x.pr) : 'no price') + ' = ' + R(x.c) + '</div>'; }).join('') + '</details></td><td class="n">' + n(s.ha, 2) + '</td><td class="n"><b>' + R(s.c) + '</b></td><td class="n">' + (s.ha ? R(s.c / s.ha) : '–') + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">No sprays for this choice.</div>') + '</div>';
+    var bl = Object.keys(Bk).map(function (k) { return Bk[k]; }).sort(function (a, b) { return a.b.localeCompare(b.b); });
+    h += '<div class="card"><h2>Per block</h2><div class="tw"><table><tr><th>Block</th><th>Crop</th><th class="n">Sprays</th><th class="n">Cost</th><th class="n">R per ha (block)</th></tr>' +
+      bl.map(function (b) { var bh = BH[b.b]; return '<tr><td><b>' + esc(b.b) + '</b></td><td>' + esc(b.crop) + '</td><td class="n">' + Object.keys(b.ids).length + '</td><td class="n">' + R(b.c) + '</td><td class="n">' + (bh ? R(b.c / bh) : '–') + '</td></tr>'; }).join('') + '</table></div></div>';
+    var pd = Object.keys(Pd).map(function (k) { return Pd[k]; }).sort(function (a, b) { return b.c - a.c; });
+    h += '<div class="card"><h2>Per product</h2><div class="tw"><table><tr><th>Product</th><th class="n">Used</th><th class="n">Cost</th><th class="n">% of total</th></tr>' +
+      pd.map(function (p) { return '<tr><td>' + esc(p.name) + '</td><td class="n">' + n(p.q, 3) + ' ' + esc(p.unit) + '</td><td class="n">' + R(p.c) + '</td><td class="n">' + (tot ? n(p.c / tot * 100, 0) + '%' : '–') + '</td></tr>'; }).join('') + '</table></div></div>';
+    h += '<div class="card"><h2>Per month</h2><div class="tw"><table><tr><th>Month</th><th class="n">Sprays</th><th class="n">Cost</th></tr>' +
+      Object.keys(Mo).sort().map(function (m) { return '<tr><td>' + (m === '?' ? 'no date' : m.slice(5) + '/' + m.slice(0, 4)) + '</td><td class="n">' + Object.keys(Mo[m].ids).length + '</td><td class="n">' + R(Mo[m].c) + '</td></tr>'; }).join('') + '</table></div></div>';
+    $('main').innerHTML = h;
+  };
+  if (V._costs && Date.now() - V._costs.t < 120000) return go(V._costs.lines);
+  Store.call('costs', {}).then(function (d) { V._costs = { t: Date.now(), lines: d.lines || [] }; Store.set('costs', V._costs); go(V._costs.lines); })
+    .catch(function (e) { var c = Store.get('costs', null); if (c) { toast('No signal – showing costs from ' + new Date(c.t).toLocaleString('en-GB')); go(c.lines); } else $('main').innerHTML = '<div class="card"><div class="w stop">' + esc(e.message) + '</div></div>'; });
 };
 
 /* ---- tree row volume ---- */
