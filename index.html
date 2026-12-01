@@ -68,7 +68,7 @@ td.n,th.n{text-align:right}
 <script src="calc.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v1';
+var VERSION = 'spray-v2';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -142,7 +142,8 @@ var App = {
   },
   /* send waiting records, then refresh lists and data */
   sync: function (loud) {
-    if (!App.session || App.busy) return Promise.resolve();
+    if (App.busy && App._p) return App._p.then(function () { return App.sync(loud); });
+    if (!App.session) return Promise.resolve();
     if (!navigator.onLine) { App.status(); if (loud) toast('No signal – records wait on the phone.'); return Promise.resolve(); }
     App.busy = true; $('syncbtn').disabled = true;
     var q = Store.get('outbox', []), sent = 0, failed = [];
@@ -160,7 +161,7 @@ var App = {
         var bad = Store.get('failed', []); bad.push({ it: it, err: e.message }); Store.set('failed', bad); return step();
       });
     };
-    return step().then(function () { return Promise.all([Store.call('lists'), Store.call('data')]); }).then(function (r) {
+    return App._p = step().then(function () { return Promise.all([Store.call('lists'), Store.call('data')]); }).then(function (r) {
       App.L = r[0]; App.D = r[1]; Store.set('lists', App.L); Store.set('data', App.D);
       if (r[0].user) { App.session.can = r[0].user.can; App.session.role = r[0].user.role; Store.set('session', App.session); }
       if (loud || sent) toast((sent ? sent + ' sent. ' : '') + 'Up to date.');
@@ -208,7 +209,8 @@ V.edit = function (id) {
   E = { _local: 'S' + id, id: id, no: o['Instruction no.'], status: o.Status, planned: o['Planned date'] || today(), cal: o['Calibration code'] || '', stage: o['Growth stage'] || '', operator: o['Operator'] || '',
     recBy: o['Recommended by (person code)'] || (App.L.settings || {}).recSpray || '', weatherTick: o['Weather on sheet (Yes = from station)'] !== 'No', notes: o['Notes'] || '', progRef: o['Programme ref'] || '',
     blocks: (o.blocks || []).map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: (o.products || []).map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis || 'per 100 L water', unit: p.unit || 'mL', pest: p.pest || '', asApplied: p.asApplied === 'Yes' }; }) };
-  if (o.Status === 'Issued' && !App.can('issue')) return V.sheet(id);
+  if (o.Status === 'Issued' && !V._editIssued) return V.sheet(id); // tap on Today opens the printable sheet; its Edit button edits
+  V._editIssued = false;
   V.editor();
 };
 V.editor = function () {
@@ -295,7 +297,10 @@ V.calcHtml = function (lines, mix) {
   return h;
 };
 V.save = function (status) {
+  if (V._saving) return;
   if (status === 'Issued' && !confirm('Issue this instruction? It gets a number and can be printed for the driver.')) return;
+  V._saving = true; setTimeout(function () { V._saving = false; }, 15000);
+  [].forEach.call(document.querySelectorAll('main .btn'), function (b) { b.disabled = true; });
   var x = JSON.parse(JSON.stringify(E)); x.status = status;
   x.blocks = x.blocks.map(function (b) { var bl = App.L.blocks.filter(function (y) { return y.code === b.block; })[0]; return { block: b.block, ha: b.ha || (bl && bl.ha), water: b.water || '' }; });
   var d = Store.get('drafts', {}); d[x._local] = x; Store.set('drafts', d);
@@ -303,7 +308,9 @@ V.save = function (status) {
   toast(status === 'Issued' ? 'Issued – sending…' : 'Draft saved.');
   App.sync().then(function () {
     var dd = Store.get('drafts', {}), me = dd[x._local];
-    if (me && me.id && !Store.get('outbox', []).length) { delete dd[x._local]; Store.set('drafts', dd); if (status === 'Issued') return App.show('sheet', me.id); }
+    V._saving = false;
+    if (me && me.id && !Store.get('outbox', []).length) { delete dd[x._local]; Store.set('drafts', dd); if (status === 'Issued') { toast('Issued as ' + me.no + '.'); return App.show('sheet', me.id); } }
+    if (status === 'Issued') toast('Saved on the phone – it is sent and numbered as soon as there is signal. Then open it on Today to print.', 7000);
     App.show('today');
   });
 };
@@ -320,7 +327,7 @@ V.sheet = function (id) {
   var pestName = function (pid) { var t = L.pests.filter(function (x) { return x.id === pid; })[0]; return t ? t.name : pid; };
   var reentry = Math.max.apply(null, ins.products.map(function (p) { return (P[p.prod] || {}).reentry || 0; }));
   var station = o['Weather on sheet (Yes = from station)'] === 'Yes';
-  var h = '<div class="card"><div class="bar noprint" style="margin:0 0 10px"><button class="btn pri" onclick="window.print()">🖨 Print / save as PDF</button>' + (o.Status !== 'Done' && App.can('issue') ? '<button class="btn" onclick="App.show(\'edit\',\'' + esc(id) + '\')">Edit</button>' : '') + (o.Status === 'Issued' && App.can('accept') ? '<button class="btn" onclick="App.show(\'acc\',\'' + esc(id) + '\')">Accept signed sheet</button>' : '') + '</div>' +
+  var h = '<div class="card" id="sheetcard"><div class="bar noprint" style="margin:0 0 10px"><button class="btn pri" id="pdfbtn" onclick="V.pdf(\'' + esc(o['Instruction no.']) + '\')">📄 PDF – print or WhatsApp</button><button class="btn" onclick="window.print()">🖨 Print here</button>' + (o.Status !== 'Done' && App.can('issue') ? '<button class="btn" onclick="V._editIssued=true;App.show(\'edit\',\'' + esc(id) + '\')">Edit</button>' : '') + (o.Status === 'Issued' && App.can('accept') ? '<button class="btn" onclick="App.show(\'acc\',\'' + esc(id) + '\')">Accept signed sheet</button>' : '') + '</div>' +
     '<h2>dreemFRUIT spray instruction ' + esc(o['Instruction no.']) + ' <span class="pill ' + esc(o.Status) + '">' + esc(o.Status) + '</span></h2>' +
     '<table><tr><td><b>Planned</b> ' + dmy(o['Planned date']) + '</td><td><b>Sprayer / tractor</b> ' + esc((cal.sprayer || '') + ' / ' + (cal.tractor || '')) + '</td><td><b>Setting</b> ' + esc(cal.code || '') + ' · ' + n(cal.out) + ' L/min @ ' + n(cal.speed) + ' km/h</td></tr>' +
     '<tr><td><b>Recommended by</b> ' + esc(person(o['Recommended by (person code)'])) + '</td><td><b>Issued by</b> ' + esc(person(o['Issued by'])) + ' ' + dmy(o['Issue date']) + '</td><td><b>Growth stage</b> ' + esc(o['Growth stage'] || '') + '</td></tr></table>' +
@@ -338,6 +345,21 @@ V.sheet = function (id) {
     (o.Status === 'Done' ? '<h3>Accepted</h3><p>Sprayed ' + dmy(o['Sprayed date']) + ' ' + esc(o['Start time'] || '') + '–' + esc(o['End time'] || '') + ' by ' + esc(person(o['Operator'])) + '. Wind ' + esc(o['Wind (km/h)'] || '–') + ' km/h, ' + esc(o['Temp (°C)'] || '–') + ' °C. Accepted by ' + esc(person(o['Accepted by'])) + ' ' + esc(o['Accepted at'] || '') + (o['Signed sheet (Drive link)'] ? ' · <a href="' + esc(o['Signed sheet (Drive link)']) + '" target="_blank">signed sheet</a>' : '') + '</p>' : '') +
     '</div>';
   $('main').innerHTML = h;
+};
+
+/* PDF made by the receiver (works on every phone, also from the home-screen app); shared with the phone's share sheet. */
+V.pdf = function (no) {
+  if (!navigator.onLine) return toast('Needs signal to make the PDF. Use Print here instead.');
+  var card = $('sheetcard').cloneNode(true); [].forEach.call(card.querySelectorAll('.noprint'), function (e) { e.remove(); });
+  var css = 'body{font:12px Arial,sans-serif;color:#111;margin:18px}h2{font-size:16px;margin:0 0 8px}h3{font-size:13px;margin:12px 0 4px;color:#1f4e3d}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px;border-bottom:1px solid #ddd;vertical-align:top}th{font-size:11px;color:#555}td.n,th.n{text-align:right}.pill{font-size:11px;border:1px solid #999;border-radius:8px;padding:0 6px}.small{font-size:10px;color:#666}';
+  var html = '<html><head><meta charset="utf-8"><style>' + css + '</style></head><body>' + card.innerHTML + '</body></html>';
+  var b = $('pdfbtn'); if (b) { b.disabled = true; b.textContent = 'Making the PDF…'; }
+  Store.call('pdf', { no: no, html: html }).then(function (r) {
+    var bytes = Uint8Array.from(atob(r.b64), function (c) { return c.charCodeAt(0); }), file = new File([bytes], r.name, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) return navigator.share({ files: [file], title: r.name }).catch(function () { });
+    var url = URL.createObjectURL(file), a = document.createElement('a'); a.href = url; a.download = r.name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { window.open(r.url, '_blank'); }, 500);
+  }).catch(function (e) { toast('PDF failed: ' + e.message); }).then(function () { if (b) { b.disabled = false; b.textContent = '📄 PDF – print or WhatsApp'; } });
 };
 
 /* ---- accept at filing ---- */
