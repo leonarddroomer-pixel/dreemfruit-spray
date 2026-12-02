@@ -27,6 +27,18 @@
     return AI_ALIAS[k] || k;
   };
 
+  /** Dilute volume used for a block: its TRV dilute volume, but never below Settings "Minimum dilute volume" (1 500 L/ha) – too little water
+      is not effective. Applies to crops that use TRV (any block of the crop has a TRV); a TRV crop block without a measurement gets the minimum. */
+  C.dil = function (b, L) {
+    if (!b) return null;
+    var min = (L.settings && L.settings.minDil) || 0;
+    var trvCrop = b.dilute || (L.blocks || []).some(function (x) { return x.crop === b.crop && x.dilute; });
+    if (!trvCrop) return null;
+    return Math.max(b.dilute || 0, min) || null;
+  };
+  /** Sprayer L/ha that gives the middle of the target strength (Settings "Target tank strength from / to", 3–4×) for a dilute volume. */
+  C.aimWater = function (dil, L) { var s = L.settings || {}, lo = s.tLo || 3, hi = s.tHi || 4; return dil ? Math.round(dil / ((lo + hi) / 2)) : null; };
+
   /** Tank strength (×) for one tank over all the instruction's blocks: total dilute water ÷ total sprayed water (weighted by ha).
       Below the 'concentrate above' setting it is ×1 (never weaker than dilute). */
   C.autoX = function (ins, L) {
@@ -34,9 +46,9 @@
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
     var conc = (L.settings && L.settings.concAbove) || 1.05, d = 0, w = 0;
     (ins.blocks || []).forEach(function (ib) {
-      var b = B[ib.block]; if (!b || !b.dilute) return;
+      var b = B[ib.block], dl = C.dil(b, L); if (!dl) return;
       var ha = ib.ha > 0 ? ib.ha : b.ha, water = C.water(b, cal, ib.water); if (!water || !ha) return;
-      d += b.dilute * ha; w += water * ha;
+      d += dl * ha; w += water * ha;
     });
     if (!w) return 1;
     var x = d / w; return x > conc ? r2(x, 2) : 1;
@@ -54,7 +66,7 @@
       var b = B[ib.block]; if (!b) return;
       var ha = ib.ha > 0 ? ib.ha : b.ha;
       var water = C.water(b, cal, ib.water);
-      var dil = b.dilute || null;
+      var dil = C.dil(b, L), dilRaised = !!dil && (!b.dilute || b.dilute < dil);
       (ins.products || []).forEach(function (ip) {
         var p = P[ip.prod] || { code: ip.prod, name: ip.prod, unit: '' };
         var basis = ip.basis || 'per 100 L water';
@@ -70,7 +82,7 @@
         else if (basis === '% v/v') q = wt != null ? d / 100 * wt : null;
         if (q != null) q = r2(q, 3);
         var pr = (L.prices || {})[p.code];
-        out.push({ block: b.code, crop: b.crop, ha: ha, water: water, dilute: dil, cf: cf, need: need, pct: need && basis === 'per 100 L water' && !ip.asApplied ? Math.round(cf / need * 100) : null, waterTotal: wt, prod: p.code, name: p.name, unit: p.unit,
+        out.push({ block: b.code, crop: b.crop, ha: ha, water: water, dilute: dil, dilTrv: b.dilute || null, dilRaised: dilRaised, cf: cf, need: need, pct: need && basis === 'per 100 L water' && !ip.asApplied ? Math.round(cf / need * 100) : null, waterTotal: wt, prod: p.code, name: p.name, unit: p.unit,
           dose: d, basis: basis, doseUnit: ip.unit, dose100: basis === 'per 100 L water' ? r2(d * cf, 1) : null, qty: q,
           price: pr ? pr.price : null, priceSrc: pr ? pr.src : '', cost: pr && q != null ? r2(q * pr.price, 2) : null, pest: ip.pest });
       });
@@ -161,8 +173,24 @@
     });
     // tree row volume: missing measurement, or blocks in one tank that need different strengths
     var cfs = {}, noTrv = [];
-    lines.forEach(function (l) { if (l.basis === 'per 100 L water') cfs[l.cf] = 1; if (!l.dilute && noTrv.indexOf(l.block) < 0) noTrv.push(l.block); });
-    if (noTrv.length) add('warn', 'No tree row volume (TRV) for ' + noTrv.join(', ') + ' – measure it on the TRV tab, otherwise the dose is not adjusted (×1).');
+    lines.forEach(function (l) { if (l.basis === 'per 100 L water') cfs[l.cf] = 1; if (!l.dilTrv && l.dilute && noTrv.indexOf(l.block) < 0) noTrv.push(l.block); });
+    if (noTrv.length) add('warn', 'No tree row volume (TRV) for ' + noTrv.join(', ') + ' – the minimum dilute volume is used; measure it on the TRV tab.');
+    // minimum dilute volume and target strength (aim 3–4× for good interception)
+    var sS = L.settings || {}, tLo = sS.tLo || 3, tHi = sS.tHi || 4, seenM = {};
+    lines.forEach(function (l) { if (l.dilRaised && !seenM[l.block]) { seenM[l.block] = 1; add('info', l.block + ': TRV dilute ' + (l.dilTrv ? l.dilTrv + ' L/ha' : 'not measured') + ' – raised to the minimum ' + l.dilute + ' L/ha.'); } });
+    var per100 = lines.filter(function (l) { return l.basis === 'per 100 L water' && !(l.cf === 1 && !l.need); });
+    if (per100.length) {
+      var X = per100[0].cf;
+      if (X < tLo || X > tHi) {
+        var cal2 = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0], tips = [], seenR = {};
+        lines.forEach(function (l) {
+          var b = B[l.block]; if (!b || !l.dilute || !cal2 || !cal2.out || seenR[b.row]) return; seenR[b.row] = 1;
+          var aim = C.aimWater(l.dilute, L), sp = aim && b.row ? Math.round(600 * cal2.out / (aim * (cal2.swath || b.row)) * 10) / 10 : null;
+          if (sp) tips.push(b.row + ' m rows: about ' + aim + ' L/ha → ' + sp + ' km/h at ' + cal2.out + ' L/min (or change nozzles/pressure)');
+        });
+        add('warn', 'Tank strength ×' + X + ' is ' + (X < tLo ? 'below' : 'above') + ' the ' + tLo + '–' + tHi + '× aim. ' + (X < tLo ? 'The sprayer puts out too much water – spray less water per ha. ' : 'The sprayer puts out too little water – spray more water per ha. ') + (tips.length ? 'For ×' + ((tLo + tHi) / 2) + ': ' + tips.join('; ') + '. Use a calibrated setting.' : ''));
+      }
+    }
     // one tank strength for all blocks: flag blocks that get too little or too much compared with what their TRV needs
     var lo = (L.settings && L.settings.strLo) || 85, hi = (L.settings && L.settings.strHi) || 115, seenB = {};
     lines.forEach(function (l) {
