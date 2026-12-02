@@ -15,6 +15,18 @@
   };
 
   /** One line per block × product. ins = {blocks:[{block, ha, water}], products:[{prod, dose, basis, unit, asApplied, pest}], cal, planned}; L = lists */
+  /** Active ingredient name → comparison key (spelling variants in the supermarket lists). */
+  var AI_ALIAS = { prothiophos: 'prothiofos', pyrimethanyl: 'pyrimethanil', fludioxanyl: 'fludioxonil', krezoximmethyl: 'kresoximmethyl', lamdacyhalothrin: 'lambdacyhalothrin',
+    mercaptothion: 'malathion', pimetrozine: 'pymetrozine', clothianidine: 'clothianidin', acetameprid: 'acetamiprid', chlorphenapyr: 'chlorfenapyr', emamectin: 'emamectinbenzoate',
+    pydiflumetofen: 'adepidyn', adipydin: 'adepidyn', mevinfos: 'mevinphos', simizine: 'simazine', glyfpsate: 'glyphosate', ozyzalin: 'oryzalin', metalaxylm: 'mefenoxam',
+    haloxyfoprmethylester: 'haloxyfoprmethyl', fluazifoppbutyl: 'fluazifoppbutyl', difenconazole: 'difenoconazole', mefentrifliconazole: 'mefentrifluconazole' };
+  C.aiKey = function (s) {
+    var k = String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+    if (k.indexOf('paraffin') >= 0) return 'paraffinicmineraloil';
+    if (k.indexOf('copper') === 0) return 'copper';
+    return AI_ALIAS[k] || k;
+  };
+
   /** Tank strength (×) for one tank over all the instruction's blocks: total dilute water ÷ total sprayed water (weighted by ha).
       Below the 'concentrate above' setting it is ×1 (never weaker than dilute). */
   C.autoX = function (ins, L) {
@@ -179,6 +191,33 @@
         if (!row) { add('warn', p.name + ' (' + ai + ') is not on the Hortgro MRL list – check MRLs for ' + markets.join(', ') + '.'); return; }
         markets.forEach(function (m) { var v = row[m]; if (!v || v === '-') add('warn', p.name + ' (' + ai + '): no ' + m + ' MRL on the Hortgro list – default 0.01 mg/kg applies; check before export.'); });
       });
+    });
+    // supermarket lists: strictest of every ticked market and supermarket wins (Banned → stop, Red → red, 25 % → warn, Watch → info)
+    var RANK = { 'Banned': 4, 'Red': 3, 'Limit 25% EU MRL': 2, 'Watch': 1 };
+    var LV = { 4: 'stop', 3: 'red', 2: 'warn', 1: 'info' };
+    var TXT = { 4: 'BANNED', 3: 'RED – only with written derogation', 2: 'residue max 25% of EU MRL', 1: 'watch list' };
+    var EXP = ['EU', 'UK', 'USA', 'Russia', 'Other export'];
+    (ins.products || []).forEach(function (ip) {
+      var p = P[ip.prod]; if (!p || p.rec === 'Costing only') return;
+      var ais = ((L.actives || {})[p.code] || []).map(function (a) { return a.ai; }).filter(String);
+      if (!ais.length && p.ai) ais = p.ai.split(/\s*[+,;\/]\s*/);
+      var keys = ais.map(C.aiKey), hit = {};
+      (L.retail || []).forEach(function (r) {
+        if (keys.indexOf(C.aiKey(r[0])) < 0) return;
+        var rank = RANK[r[4]] || 1;
+        (ins.blocks || []).forEach(function (ib) {
+          var b = B[ib.block]; if (!b) return;
+          var mk = b.markets || [], rt = b.retail || [], applies;
+          if (r[2].charAt(0) === '(') applies = r[1] === 'Export' ? mk.some(function (m) { return EXP.indexOf(m) >= 0; }) : mk.indexOf(r[1]) >= 0; // whole market
+          else applies = rt.indexOf(r[1] + ': ' + r[2]) >= 0; // only when that supermarket is ticked for the block
+          if (!applies) return;
+          var who = r[2].charAt(0) === '(' ? r[2].replace(/[()]/g, '') : r[1] + ' ' + r[2] + ' (' + r[3] + ')';
+          var k = rank + '|' + who; hit[k] = hit[k] || { rank: rank, who: who, blocks: [] };
+          if (hit[k].blocks.indexOf(b.code) < 0) hit[k].blocks.push(b.code);
+        });
+      });
+      var by = {}; Object.keys(hit).forEach(function (k) { var h = hit[k]; (by[h.rank] = by[h.rank] || []).push(h.who + ' → ' + h.blocks.join(', ')); });
+      Object.keys(by).sort().reverse().forEach(function (rk) { add(LV[rk], p.name + ' (' + ais.join(' + ') + '): ' + TXT[rk] + ' for ' + by[rk].join('; ') + '.'); });
     });
     // stock
     if (stock) {

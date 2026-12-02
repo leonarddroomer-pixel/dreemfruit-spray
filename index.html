@@ -69,7 +69,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v8';
+var VERSION = 'spray-v9';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -533,8 +533,9 @@ V.quoteSend = function () {
 /* ---- markets (read only) ---- */
 V.markets = function () {
   var L = App.L, M = ['Local', 'EU', 'UK', 'USA', 'Russia', 'Other export', 'Wine cellar'];
-  $('main').innerHTML = '<div class="card"><h2>Markets per block (' + esc((L.settings || {}).season) + ')</h2><p class="small">Set by Leonard on the hub. The MRL checks use these markets.</p><div class="tw"><table><tr><th>Block</th><th>Cultivar</th>' + M.map(function (m) { return '<th>' + m + '</th>'; }).join('') + '</tr>' +
-    L.blocks.filter(function (b) { return b.ha; }).map(function (b) { var mk = b.markets || []; return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td>' + M.map(function (m) { return '<td>' + (mk.indexOf(m) >= 0 ? '✓' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+  var S = ['EU: REWE', 'EU: Lidl', 'EU: ALDI', 'EU: Kaufland', 'UK: Tesco', 'UK: ASDA', "UK: Sainsbury's", 'UK: M&S', 'UK: Waitrose', 'UK: Morrisons', 'UK: ALDI'];
+  $('main').innerHTML = '<div class="card"><h2>Markets per block (' + esc((L.settings || {}).season) + ')</h2><p class="small">Set by Leonard on the hub. The checks use the strictest rule of everything ticked: each market\'s MRL plus each ticked supermarket\'s list (banned = cannot issue, red = only with written derogation, 25% of EU MRL, watch).</p><div class="tw"><table><tr><th>Block</th><th>Cultivar</th>' + M.map(function (m) { return '<th>' + m + '</th>'; }).join('') + S.map(function (m) { return '<th class="small">' + esc(m) + '</th>'; }).join('') + '</tr>' +
+    L.blocks.filter(function (b) { return b.ha; }).map(function (b) { var mk = b.markets || [], rt = b.retail || []; return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td>' + M.map(function (m) { return '<td>' + (mk.indexOf(m) >= 0 ? '✓' : '') + '</td>'; }).join('') + S.map(function (m) { return '<td>' + (rt.indexOf(m) >= 0 ? '✓' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
 };
 
 /* ---- costs (Owner / Office): per spray, per block, per product, per month. Figures come from the sheet's Instr Calc (invoice price on or before the spray date, else the quote). ---- */
