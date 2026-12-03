@@ -137,7 +137,7 @@
     return rows[0] || null;
   };
 
-  /** Warnings for an instruction: {level:'stop'|'warn'|'info', text}. 'stop' blocks Issue. */
+  /** Warnings for an instruction: {level:'stop'|'gap'|'warn'|'info', text}. 'stop' blocks Issue; 'gap' blocks only a GLOBALG.A.P. record (costing only is fine). ins.rec = 'Costing only' skips label checks. */
   C.warnings = function (ins, L, lines, stock, today) {
     var W = [], add = function (lv, t) { if (!W.some(function (w) { return w.text === t; })) W.push({ level: lv, text: t }); };
     var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
@@ -154,12 +154,17 @@
       if (!ip.pest) add('stop', 'Pick the target pest for ' + p.name + '.');
       if (!(Number(ip.dose) > 0)) add('stop', 'Type the dose for ' + p.name + '.');
       if (p.restr) add('warn', p.name + ' – Hortgro list: ' + p.restr);
+      var costOnly = p.rec === 'Costing only' || ins.rec === 'Costing only';
       if (p.rec === 'Costing only') add('info', p.name + ' is costing only: costed, not on the spray record.');
       var crops = {}; (ins.blocks || []).forEach(function (ib) { var b = B[ib.block]; if (b) crops[b.crop] = 1; });
+      // 'gap' = a problem only for the GLOBALG.A.P. spray record: blocks issuing it there, fine for a costing-only spray
+      var onLabel = C.pestsFor(p.code, Object.keys(crops), L);
+      if (!costOnly && ip.pest && onLabel.length && !onLabel.some(function (t) { return t.id === ip.pest; }))
+        add('gap', p.name + ': target "' + ip.pest + '" is not on its label for ' + Object.keys(crops).join(', ') + ' – it can only go on the costing records (or add it to Label Rates if the label has it).');
       Object.keys(crops).forEach(function (crop) {
-        if (p.rec === 'Costing only') return;
+        if (costOnly) return;
         var lr = (L.labels || []).filter(function (r) { return r.prod === p.code && r.crop === crop; });
-        if (!lr.length) { add('stop', p.name + ' is not on Label Rates for ' + crop + ' – add the label row before issuing.'); return; }
+        if (!lr.length) { add('gap', p.name + ' is not registered (not on Label Rates) for ' + crop + ' – it can only go on the costing records.'); return; }
         var same = lr.filter(function (r) { return r.basis === (ip.basis || 'per 100 L water'); });
         if (same.length && same[0].max != null && Number(ip.dose) > same[0].max) add('stop', p.name + ': ' + ip.dose + ' ' + ip.unit + ' ' + ip.basis + ' is over the label maximum of ' + same[0].max + ' ' + same[0].unit + ' for ' + crop + '.');
       });

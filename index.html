@@ -41,7 +41,8 @@ th{font-size:12px;color:var(--mut);font-weight:600}
 td.n,th.n{text-align:right}
 .tw{overflow-x:auto}
 .w{padding:7px 9px;border-radius:8px;margin:5px 0;font-size:13.5px}
-.w.stop{background:#fbebeb;color:var(--red)}.w.red{background:#fbebeb;color:var(--red);font-weight:600;border-left:4px solid var(--red)}.w.warn{background:#f9eeda;color:#6b4300}.w.info{background:#eef3f8;color:#294a6b}
+.w.stop{background:#fbebeb;color:var(--red)}.w.red{background:#fbebeb;color:var(--red);font-weight:600;border-left:4px solid var(--red)}.w.gap{background:#fbebeb;color:var(--red);border-left:4px dashed var(--red)}
+.w.warn{background:#f9eeda;color:#6b4300}.w.info{background:#eef3f8;color:#294a6b}
 .pill{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;background:#eee}
 .pill.Draft{background:#eee}.pill.Issued{background:#f9eeda}.pill.Done{background:#e5f4e4}
 .list .it{padding:10px 0;border-bottom:1px solid #f0ece6;cursor:pointer}
@@ -69,7 +70,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v10';
+var VERSION = 'spray-v11';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -210,7 +211,8 @@ V.edit = function (id) {
   if (o.Status === 'Done') return V.sheet(id);
   E = { _local: 'S' + id, id: id, no: o['Instruction no.'], status: o.Status, planned: o['Planned date'] || today(), cal: o['Calibration code'] || '', stage: o['Growth stage'] || '', operator: o['Operator'] || '',
     recBy: o['Recommended by (person code)'] || (App.L.settings || {}).recSpray || '', weatherTick: o['Weather on sheet (Yes = from station)'] !== 'No', notes: o['Notes'] || '', progRef: o['Programme ref'] || '', tankX: o['Tank X'] || '',
-    blocks: (o.blocks || []).map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: (o.products || []).map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis || 'per 100 L water', unit: p.unit || 'mL', pest: p.pest || '', asApplied: p.asApplied === 'Yes' }; }) };
+    blocks: (o.blocks || []).map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: (o.products || []).map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis || 'per 100 L water', unit: p.unit || 'mL', pest: p.pest || '', asApplied: p.asApplied === 'Yes', rec: p.rec || '' }; }) };
+  E.rec = E.products.length && E.products.every(function (p) { return p.rec === 'Costing only'; }) ? 'Costing only' : '';
   if (o.Status === 'Issued' && !V._editIssued) return V.sheet(id); // tap on Today opens the printable sheet; its Edit button edits
   V._editIssued = false;
   V.editor();
@@ -243,18 +245,18 @@ V.editor = function () {
       '<div><label>Unit</label><select onchange="E.products[' + i + '].unit=this.value;V.editor()">' + ['mL', 'g', 'L', 'kg'].map(function (u) { return '<option' + (p.unit === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></div>' +
       '<div><label>Per</label><select onchange="E.products[' + i + '].basis=this.value;V.editor()">' + ['per 100 L water', 'per ha', 'per ha wetted strip', 'per tree', '% v/v'].map(function (u) { return '<option' + (p.basis === u ? ' selected' : '') + '>' + u + '</option>'; }).join('') + '</select></div></div>' +
       '<label>Target pest (only what ' + esc(pr.name) + ' is registered for' + (cropList.length ? ' on ' + cropList.join(', ') : '') + ')</label>' +
-      (pests.length ? '<select onchange="E.products[' + i + '].pest=this.value;V.editor()"><option value="">Pick…</option>' + pests.map(function (t) { return '<option value="' + esc(t.id) + '"' + (p.pest === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') + '</select>' : '<div class="w stop">Not on Label Rates for ' + esc(cropList.join(', ') || 'these blocks') + ' – add the label row in Master Data first.</div>') +
+      V.pestField(p, i, pests, cropList) +
       '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"' + (p.asApplied ? ' checked' : '') + ' onchange="E.products[' + i + '].asApplied=this.checked;V.editor()"> Dose is as applied (no concentrate factor)</label></div>';
   });
   h += '<label>Add a product (search trade name or active)</label><input id="psearch" placeholder="e.g. Delegate or spinetoram" oninput="V.psearch(this.value)"><div id="pres" class="list"></div>';
   h += '<h3>4. Who</h3><div class="row"><div><label>Recommended by</label><select onchange="E.recBy=this.value">' + L.people.map(function (p) { return '<option value="' + esc(p.code) + '"' + (E.recBy === p.code ? ' selected' : '') + '>' + esc(p.name + (p.role ? ' (' + p.role + ')' : '')) + '</option>'; }).join('') + '</select></div>' +
-    '<div><label>Operator (driver), if known</label><select onchange="E.operator=this.value"><option value="">On the sheet</option>' + L.people.map(function (p) { return '<option value="' + esc(p.code) + '"' + (E.operator === p.code ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>';
+    '<div><label>Operator (driver), if known</label><select onchange="E.operator=this.value"><option value="">On the sheet</option>' + V.operators(E.planned || today(), E.operator).map(function (p) { return '<option value="' + esc(p.code) + '"' + (E.operator === p.code ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select>' + V.opNote(E.planned || today()) + '</div></div>';
   var opx = L.people.filter(function (p) { return p.code === E.operator; })[0]; if (opx && opx.trainedTo && opx.trainedTo < (E.planned || today())) h += '<div class="w warn">' + esc(opx.name) + '\'s spray training expired on ' + dmy(opx.trainedTo) + '.</div>';
   h += '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" style="width:auto"' + (E.weatherTick ? ' checked' : '') + ' onchange="E.weatherTick=this.checked"> Fill wind, temperature and rain from the weather station (driver does not write them)</label>';
   h += '<label>Notes</label><textarea onchange="E.notes=this.value">' + esc(E.notes) + '</textarea></div>';
   // calculation
   var lines = SprayCalc.lines(E, L), mix = SprayCalc.mix(E, L, lines), W = SprayCalc.warnings(E, L, lines, (App.D || {}).stock, today());
-  h += '<div class="card"><h2>Calculation</h2>' + V.calcHtml(lines, mix) + '<h3>Checks</h3>' + (W.length ? W.map(function (w) { return '<div class="w ' + w.level + '">' + esc(w.text) + '</div>'; }).join('') : '<div class="w info">No warnings.</div>') + '</div>';
+  h += '<div class="card"><h2>Calculation</h2>' + V.calcHtml(lines, mix) + '<h3>Checks</h3>' + (W.length ? W.map(function (w) { return '<div class="w ' + w.level + '">' + (w.level === 'gap' ? '<b>GLOBALG.A.P.:</b> ' : '') + esc(w.text) + '</div>'; }).join('') : '<div class="w info">No warnings.</div>') + '</div>';
   var stop = W.some(function (w) { return w.level === 'stop'; });
   h += '<div class="card noprint"><div class="bar" style="margin:0">' +
     (App.can('draft') ? '<button class="btn" onclick="V.save(\'Draft\')">Save draft</button>' : '') +
@@ -264,6 +266,25 @@ V.editor = function () {
     (!E.id ? '<button class="btn red" onclick="V.discard()">Discard</button>' : '') + '</div>' +
     (stop ? '<p class="small">Fix the red checks before issuing.</p>' : '') + '</div>';
   $('main').innerHTML = h;
+};
+/* operators: only people whose spray / chemical training is valid on the spray date (Master Data – Farm › People › Training valid until) */
+V.operators = function (onDate, keep) { return App.L.people.filter(function (p) { return (p.trainedTo && p.trainedTo >= onDate) || (keep && p.code === keep); }); };
+V.opNote = function (onDate) { return V.operators(onDate).length ? '<div class="small">Only people with valid spray training are listed.</div>' : '<div class="w warn">Nobody has valid spray training on ' + dmy(onDate) + ' – fill in "Training valid until" on Master Data – Farm › People.</div>'; };
+/* target pest: the label's pests, plus "Other" to type one (an unregistered target can only go on the costing records) */
+V.pestField = function (p, i, pests, cropList) {
+  var listed = pests.some(function (t) { return t.id === p.pest; });
+  var other = p.pestOther || (p.pest && !listed) || !pests.length;
+  var h = '';
+  if (pests.length) h += '<select onchange="V.pestPick(' + i + ',this.value)"><option value="">Pick…</option>' + pests.map(function (t) { return '<option value="' + esc(t.id) + '"' + (!other && p.pest === t.id ? ' selected' : '') + '>' + esc(t.name) + '</option>'; }).join('') +
+    '<option value="__other"' + (other ? ' selected' : '') + '>Other – type it in…</option></select>';
+  else h += '<div class="w warn">Not on Label Rates for ' + esc(cropList.join(', ') || 'these blocks') + ' – type the target. This spray can only go on the costing records.</div>';
+  if (other) h += '<input placeholder="Type the pest or disease, e.g. mealybug" value="' + esc(listed ? '' : p.pest) + '" onchange="E.products[' + i + '].pest=this.value.trim();V.editor()">';
+  return h;
+};
+V.pestPick = function (i, v) {
+  var p = E.products[i];
+  if (v === '__other') { p.pestOther = true; p.pest = ''; } else { p.pestOther = false; p.pest = v; }
+  V.editor();
 };
 V.cult = function (k) {
   var codes = App.L.blocks.filter(function (b) { return b.ha && b.crop + ' · ' + b.cultivar === k; }).map(function (b) { return b.code; });
@@ -301,12 +322,26 @@ V.calcHtml = function (lines, mix) {
     mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '. ' + esc(m.name) + '</td><td class="n">' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td></tr>'; }).join('') + '</table></div>';
   return h;
 };
-V.save = function (status) {
+/* before issuing: GLOBALG.A.P. spray records, or costing records only (unregistered / off-season sprays) */
+V.askRec = function () {
+  var W = SprayCalc.warnings(Object.assign({}, E, { rec: '' }), App.L, SprayCalc.lines(E, App.L), (App.D || {}).stock, today()).filter(function (w) { return w.level === 'gap'; });
+  var d = document.createElement('div'); d.id = 'recask';
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:99;padding:16px';
+  d.innerHTML = '<div class="card" style="max-width:460px;width:100%;margin:0"><h2>Issue ' + esc(E.no || 'this instruction') + '</h2><p><b>Where must this spray appear?</b></p>' +
+    '<button class="btn pri" style="width:100%;margin:4px 0"' + (W.length ? ' disabled' : '') + ' onclick="V.recPick(\'\')">GLOBALG.A.P. spray records<br><span class="small" style="color:inherit">and the spray costing</span></button>' +
+    (W.length ? '<div class="w gap">Cannot go on the GLOBALG.A.P. records: ' + W.map(function (w) { return esc(w.text); }).join(' ') + '</div>' : '') +
+    '<button class="btn" style="width:100%;margin:4px 0" onclick="V.recPick(\'Costing only\')">Spray costing records only<br><span class="small">not on the GLOBALG.A.P. spray records – e.g. an unregistered off-season spray</span></button>' +
+    '<button class="btn red" style="width:100%;margin:4px 0" onclick="document.getElementById(\'recask\').remove()">Back</button></div>';
+  document.body.appendChild(d);
+};
+V.recPick = function (rec) { var d = document.getElementById('recask'); if (d) d.remove(); E.rec = rec; V.save('Issued', true); };
+V.save = function (status, asked) {
   if (V._saving) return;
-  if (status === 'Issued' && !confirm('Issue this instruction? It gets a number and can be printed for the driver.')) return;
+  if (status === 'Issued' && !asked) return V.askRec();
   V._saving = true; setTimeout(function () { V._saving = false; }, 15000);
   [].forEach.call(document.querySelectorAll('main .btn'), function (b) { b.disabled = true; });
   var x = JSON.parse(JSON.stringify(E)); x.status = status;
+  x.products.forEach(function (p) { p.rec = x.rec === 'Costing only' ? 'Costing only' : ''; delete p.pestOther; }); // Instr Products › Record type override
   if (status === 'Issued' && !(Number(x.tankX) > 0)) x.tankX = SprayCalc.autoX(x, App.L); // freeze the strength printed on the sheet
   x.blocks = x.blocks.map(function (b) { var bl = App.L.blocks.filter(function (y) { return y.code === b.block; })[0]; return { block: b.block, ha: b.ha || (bl && bl.ha), water: b.water || '' }; });
   var d = Store.get('drafts', {}); d[x._local] = x; Store.set('drafts', d);
@@ -351,6 +386,7 @@ V.sheet = function (id) {
     (o.Status !== 'Done' && App.can('issue') ? '<button class="btn" onclick="V._editIssued=true;App.show(\'edit\',\'' + esc(id) + '\')">Edit</button>' : '') +
     (o.Status === 'Issued' && App.can('accept') ? '<button class="btn" onclick="App.show(\'acc\',\'' + esc(id) + '\')">Accept signed sheet</button>' : '') + '</div>' +
     '<h2>SPRAY INSTRUCTION ' + esc(o['Instruction no.']) + ' <span class="pill ' + esc(o.Status) + '">' + esc(o.Status) + '</span></h2>' +
+    (o.products.length && o.products.every(function (p) { return p.rec === 'Costing only'; }) ? '<p style="margin:2px 0 8px"><b>Costing record only</b> – not on the GLOBALG.A.P. spray records.</p>' : '') +
     '<p class="small">dreemFRUIT · RDT Management (Pty) Ltd · Rouzelle, Breërivier · GGN 4050373677596 · PUC H2679</p>' +
     '<table>' + row('Planned date', dmy(planned)) + row('Growth stage', esc(o['Growth stage'] || '–')) +
     row('Recommended by', esc(person(o['Recommended by (person code)'])) + (pp(o['Recommended by (person code)']) && pp(o['Recommended by (person code)']).qual ? ' <span class="small">(' + esc(pp(o['Recommended by (person code)']).qual) + ')</span>' : '')) +
@@ -437,7 +473,7 @@ V.accForm = function (o) {
   o = o || App.instr(A.id); var L = App.L, station = o['Weather on sheet (Yes = from station)'] === 'Yes';
   var h = '<div class="card"><h2>Accept ' + esc(o['Instruction no.']) + '</h2><p class="small">Type what the driver wrote on the signed sheet, then add a photo of it.</p>' +
     '<div class="row"><div><label>Date sprayed</label><input type="date" value="' + esc(A.date) + '" onchange="A.date=this.value"></div><div><label>Start time</label><input type="time" value="' + esc(A.start) + '" onchange="A.start=this.value"></div><div><label>End time</label><input type="time" value="' + esc(A.end) + '" onchange="A.end=this.value"></div></div>' +
-    '<div class="row"><div><label>Tanks used</label><input type="number" inputmode="decimal" step="any" value="' + esc(A.tanks) + '" onchange="A.tanks=this.value"></div><div><label>Operator (driver)</label><select onchange="A.operator=this.value"><option value="">Pick…</option>' + L.people.map(function (p) { return '<option value="' + esc(p.code) + '"' + (A.operator === p.code ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="row"><div><label>Tanks used</label><input type="number" inputmode="decimal" step="any" value="' + esc(A.tanks) + '" onchange="A.tanks=this.value"></div><div><label>Operator (driver)</label><select onchange="A.operator=this.value"><option value="">Pick…</option>' + V.operators(A.date || today(), A.operator).map(function (p) { return '<option value="' + esc(p.code) + '"' + (A.operator === p.code ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>' +
     (station ? '<p class="small">Wind, temperature and rain come from the weather station.</p>' : '<div class="row"><div><label>Wind (km/h)</label><input type="number" inputmode="decimal" value="' + esc(A.wind) + '" onchange="A.wind=this.value"></div><div><label>Temperature (°C)</label><input type="number" inputmode="decimal" value="' + esc(A.temp) + '" onchange="A.temp=this.value"></div><div><label>Rain (mm)</label><input type="number" inputmode="decimal" value="' + esc(A.rain) + '" onchange="A.rain=this.value"></div></div>') +
     '<label>Weather / other notes</label><input value="' + esc(A.weatherNotes) + '" onchange="A.weatherNotes=this.value">' +
     '<h3>Blocks</h3>' + A.blocks.map(function (b, i) { return '<div class="row" style="align-items:end"><div><b>' + esc(b.block) + '</b></div><div><select onchange="A.blocks[' + i + '].done=this.value;V.accForm()">' + ['Yes', 'Partial', 'No'].map(function (x) { return '<option' + (b.done === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' + (b.done === 'Partial' ? '<div><input type="number" step="any" placeholder="ha done" value="' + esc(b.haDone) + '" onchange="A.blocks[' + i + '].haDone=this.value"></div>' : '<div></div>') + '</div>'; }).join('') +
@@ -534,8 +570,27 @@ V.quoteSend = function () {
 V.markets = function () {
   var L = App.L, M = ['Local', 'EU', 'UK', 'USA', 'Russia', 'Other export', 'Wine cellar'];
   var S = ['EU: REWE', 'EU: Lidl', 'EU: ALDI', 'EU: Kaufland', 'UK: Tesco', 'UK: ASDA', "UK: Sainsbury's", 'UK: M&S', 'UK: Waitrose', 'UK: Morrisons', 'UK: ALDI'];
-  $('main').innerHTML = '<div class="card"><h2>Markets per block (' + esc((L.settings || {}).season) + ')</h2><p class="small">Set by Leonard on the hub. The checks use the strictest rule of everything ticked: each market\'s MRL plus each ticked supermarket\'s list (banned = cannot issue, red = only with written derogation, 25% of EU MRL, watch).</p><div class="tw"><table><tr><th>Block</th><th>Cultivar</th>' + M.map(function (m) { return '<th>' + m + '</th>'; }).join('') + S.map(function (m) { return '<th class="small">' + esc(m) + '</th>'; }).join('') + '</tr>' +
-    L.blocks.filter(function (b) { return b.ha; }).map(function (b) { var mk = b.markets || [], rt = b.retail || []; return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td>' + M.map(function (m) { return '<td>' + (mk.indexOf(m) >= 0 ? '✓' : '') + '</td>'; }).join('') + S.map(function (m) { return '<td>' + (rt.indexOf(m) >= 0 ? '✓' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+  var ed = App.can('markets'), bl = L.blocks.filter(function (b) { return b.ha; });
+  var cell = function (b, k, on, kind) {
+    if (!ed) return '<td>' + (on ? '✓' : '') + '</td>';
+    return '<td><input type="checkbox" style="width:auto"' + (on ? ' checked' : '') + ' onchange="V.mkTick(\'' + esc(b.code) + '\',' + (kind === 'm' ? M : S).indexOf(k) + ',\'' + kind + '\',this.checked)"></td>';
+  };
+  $('main').innerHTML = '<div class="card"><h2>Markets per block (' + esc((L.settings || {}).season) + ')</h2><p class="small">' +
+    (ed ? 'Tick the markets and supermarkets for each block – each tick is saved straight away (it waits on the phone if there is no signal). A supermarket ticks its market; unticking a market clears its supermarkets.' : 'Only people Leonard chooses can change these.') +
+    ' The checks use the strictest rule of everything ticked: each market\'s MRL plus each ticked supermarket\'s list (banned = cannot issue, red = only with written derogation, 25% of EU MRL, watch).</p><div class="tw"><table><tr><th>Block</th><th>Cultivar</th>' + M.map(function (m) { return '<th>' + m + '</th>'; }).join('') + S.map(function (m) { return '<th class="small">' + esc(m) + '</th>'; }).join('') + '</tr>' +
+    bl.map(function (b) { var mk = b.markets || [], rt = b.retail || []; return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td>' + M.map(function (m) { return cell(b, m, mk.indexOf(m) >= 0, 'm'); }).join('') + S.map(function (m) { return cell(b, m, rt.indexOf(m) >= 0, 'r'); }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+};
+V.mkTick = function (code, k, kind, on) {
+  k = (kind === 'm' ? ['Local', 'EU', 'UK', 'USA', 'Russia', 'Other export', 'Wine cellar'] : ['EU: REWE', 'EU: Lidl', 'EU: ALDI', 'EU: Kaufland', 'UK: Tesco', 'UK: ASDA', "UK: Sainsbury's", 'UK: M&S', 'UK: Waitrose', 'UK: Morrisons', 'UK: ALDI'])[k];
+  var b = App.L.blocks.filter(function (x) { return x.code === code; })[0]; if (!b) return;
+  var mk = (b.markets || []).slice(), rt = (b.retail || []).slice();
+  var put = function (a, v, yes) { var i = a.indexOf(v); if (yes && i < 0) a.push(v); if (!yes && i >= 0) a.splice(i, 1); };
+  if (kind === 'm') { put(mk, k, on); if (!on) rt = rt.filter(function (r) { return r.slice(0, 2) !== k; }); }
+  else { put(rt, k, on); if (on) put(mk, k.slice(0, 2), true); }
+  b.markets = mk; b.retail = rt; Store.set('lists', App.L);
+  Store.queue('markets', { mk: { block: code, markets: mk, retail: rt } }, 'Markets ' + code);
+  App.sync().then(function () { if (App.view === 'markets') V.markets(); });
+  V.markets();
 };
 
 /* ---- costs (Owner / Office): per spray, per block, per product, per month. Figures come from the sheet's Instr Calc (invoice price on or before the spray date, else the quote). ---- */
