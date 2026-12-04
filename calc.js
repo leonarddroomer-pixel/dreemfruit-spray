@@ -17,11 +17,11 @@
   C.pattern = function (cal) { if (!cal) return ''; if (cal.pattern) return cal.pattern; return cal.swath > 0 ? 'Full cover (boom)' : 'Every row, both sides'; };
   C.nth = function (cal) { var n = cal && Number(cal.nth); return n > 1 ? n : 1; };
   /** Ground the sprayer covers per pass (m): the boom width for full cover, else row width × every nth row (bait every 2nd row = 2 rows). */
-  C.passW = function (block, cal) { return C.pattern(cal) === 'Full cover (boom)' ? cal.swath : (block.row ? block.row * C.nth(cal) : null); };
+  C.passW = function (block, cal) { return C.pattern(cal) === 'Full cover (boom)' ? cal.swath : (block.row ? block.row * C.nth(cal) : null); }; // every nth row and multi-row (n rows per pass) both cover row × n
   /** Wetted strip: L/ha on the sprayed strip itself. */
   C.stripWater = function (block, cal) { return C.pattern(cal) === 'Wetted strip' && cal.swath > 0 && cal.out && cal.speed ? Math.round(600 * cal.out / (cal.speed * cal.swath)) : null; };
   /** TRV strength (concentrate) only for a mistblower spraying every row: not for booms, wetted strips, bait or knapsacks. */
-  C.trvOn = function (cal) { if (!cal) return true; if (/boom|bait|knapsack|herbicide/i.test(cal.type || '')) return false; return C.pattern(cal) === 'Every row, both sides'; };
+  C.trvOn = function (cal) { if (!cal) return true; if (/boom|bait|knapsack|herbicide/i.test(cal.type || '')) return false; var p = C.pattern(cal); return p === 'Every row, both sides' || p === 'Multi-row (n rows per pass)'; };
 
   /** One line per block × product. ins = {blocks:[{block, ha, water}], products:[{prod, dose, basis, unit, asApplied, pest}], cal, planned}; L = lists */
   /** Active ingredient name → comparison key (spelling variants in the supermarket lists). */
@@ -38,12 +38,28 @@
 
   /** Dilute volume used for a block: its TRV dilute volume, but never below Settings "Minimum dilute volume" (1 500 L/ha) – too little water
       is not effective. Applies to crops that use TRV (any block of the crop has a TRV); a TRV crop block without a measurement gets the minimum. */
-  C.dil = function (b, L) {
+  /** Dilute (L/ha) for a block. Orchards: Tree Row Volume dilute, never below the minimum (crop's own, else Settings).
+      Vines (crop model "Vine canopy wall"): canopy-wall dilute from Master Data × the vine sprayer factor of the sprayer used (cal.fs; blank = 1). */
+  C.crop = function (b, L) { return b ? (L.crops || []).filter(function (c) { return c.code === b.crop; })[0] : null; };
+  C.vine = function (b, L) { var c = C.crop(b, L); return !!b && (b.model === 'Vine canopy wall' || (!!c && c.model === 'Vine canopy wall')); };
+  C.dil = function (b, L, cal) {
     if (!b) return null;
-    var min = (L.settings && L.settings.minDil) || 0;
-    var trvCrop = b.dilute || (L.blocks || []).some(function (x) { return x.crop === b.crop && x.dilute; });
+    var crop = C.crop(b, L), vine = C.vine(b, L);
+    var min = crop && crop.minDil != null ? crop.minDil : vine ? 0 : ((L.settings && L.settings.minDil) || 0);
+    var trvCrop = b.dilute || (!vine && (L.blocks || []).some(function (x) { return x.crop === b.crop && x.dilute; }));
     if (!trvCrop) return null;
-    return Math.max(b.dilute || 0, min) || null;
+    var d = Math.max(b.dilute || 0, min) || null;
+    if (d && vine && cal) d = Math.round(d * (cal.fs > 0 ? cal.fs : 1) / 10) * 10;
+    return d;
+  };
+  /** Vine canopy-wall dilute before the sprayer factor: 2 × 10 000 × (height − skirt) ÷ row × width factor × density factor × unit rate (Master Data – Farm › Vine Volume Factors). */
+  C.vineDil = function (h, skirt, w, row, density, L) {
+    var V = L.vine; h = Number(h) - (Number(skirt) || 0); w = Number(w); row = Number(row);
+    if (!V || !(h > 0) || !(w > 0) || !(row > 0)) return null;
+    var fw = 1; (V.width || []).slice().sort(function (a, b) { return a.from - b.from; }).forEach(function (x) { if (w >= x.from && x.value > 0) fw = x.value; });
+    var dd = (V.density || []).filter(function (x) { return x.name === density; })[0], fd = dd && dd.value > 0 ? dd.value : 1;
+    var lwa = 2 * 10000 * h / row;
+    return { lwa: Math.round(lwa), fw: fw, fd: fd, dilute: Math.round(lwa * fw * fd * (V.i || 0.037) / 10) * 10 };
   };
   /** Sprayer L/ha that gives the middle of the target strength (Settings "Target tank strength from / to", 3–4×) for a dilute volume. */
   C.aimWater = function (dil, L) { var s = L.settings || {}, lo = s.tLo || 3, hi = s.tHi || 4; return dil ? Math.round(dil / ((lo + hi) / 2)) : null; };
@@ -56,7 +72,7 @@
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
     var conc = (L.settings && L.settings.concAbove) || 1.05, d = 0, w = 0;
     (ins.blocks || []).forEach(function (ib) {
-      var b = B[ib.block], dl = C.dil(b, L); if (!dl) return;
+      var b = B[ib.block], dl = C.dil(b, L, cal); if (!dl) return;
       var ha = ib.ha > 0 ? ib.ha : b.ha, water = C.water(b, cal, ib.water); if (!water || !ha) return;
       d += dl * ha; w += water * ha;
     });
@@ -76,7 +92,7 @@
       var b = B[ib.block]; if (!b) return;
       var ha = ib.ha > 0 ? ib.ha : b.ha;
       var water = C.water(b, cal, ib.water);
-      var trv = C.trvOn(cal), dil = trv ? C.dil(b, L) : null, dilRaised = !!dil && (!b.dilute || b.dilute < dil);
+      var trv = C.trvOn(cal), dil = trv ? C.dil(b, L, cal) : null, dilRaised = !!dil && (!b.dilute || b.dilute < dil);
       (ins.products || []).forEach(function (ip) {
         var p = P[ip.prod] || { code: ip.prod, name: ip.prod, unit: '' };
         var basis = ip.basis || 'per 100 L water';
@@ -190,6 +206,10 @@
     var cfs = {}, noTrv = [];
     lines.forEach(function (l) { if (l.basis === 'per 100 L water') cfs[l.cf] = 1; if (!l.dilTrv && l.dilute && noTrv.indexOf(l.block) < 0) noTrv.push(l.block); });
     if (noTrv.length) add('warn', 'No tree row volume (TRV) for ' + noTrv.join(', ') + ' – the minimum dilute volume is used; measure it on the TRV tab.');
+    // vines: the sprayer factor comes from the sprayer's kind (Master Data – Farm › Equipment › Sprayer kind)
+    (function () { var calV = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0], vb = (ins.blocks || []).map(function (ib) { return B[ib.block]; }).filter(function (b) { return b && C.vine(b, L); });
+      if (vb.length && calV && !(calV.fs > 0)) add('warn', 'Vine blocks (' + vb.map(function (b) { return b.code; }).join(', ') + '): no vine sprayer factor for ' + (calV.sprayer || 'this sprayer') + ' – 1.00 used. Set its Sprayer kind on Master Data – Farm › Equipment.');
+      vb.forEach(function (b) { if (!b.dilute) add('warn', b.code + ': no canopy measurement – measure height, width and leaf density on the TRV tab.'); }); })();
     // minimum dilute volume and target strength (aim 3–4× for good interception)
     var sS = L.settings || {}, tLo = sS.tLo || 3, tHi = sS.tHi || 4, seenM = {};
     lines.forEach(function (l) { if (l.dilRaised && !seenM[l.block]) { seenM[l.block] = 1; add('info', l.block + ': TRV dilute ' + (l.dilTrv ? l.dilTrv + ' L/ha' : 'not measured') + ' – raised to the minimum ' + l.dilute + ' L/ha.'); } });

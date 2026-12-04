@@ -70,7 +70,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v13';
+var VERSION = 'spray-v14';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -646,13 +646,15 @@ V.trv = function () {
   var fac = function (b) { if (b.dFactor) return b.dFactor; var o = bl.filter(function (x) { return x.crop === b.crop && x.dFactor; })[0]; return o ? o.dFactor : null; };
   var h = '<div class="card"><h2>Tree row volume (TRV)</h2><p class="small">TRV m³/ha = (tree height − skirt height) × canopy width × 10 000 ÷ row width. Dilute volume = TRV × the crop\'s factor (L per m³). The spray instruction makes the mix stronger by dilute ÷ sprayer L/ha (e.g. 1 500 ÷ 500 = ×3). Measure at the start of the season and again when the canopy has grown.</p>' +
     '<div class="tw"><table><tr><th>Block</th><th>Cultivar</th><th>Measured</th><th class="n">Height − skirt × width (m)</th><th class="n">Row (m)</th><th>Speed km/h</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha</th><th class="n">Sprayer L/ha</th><th class="n">Strength</th></tr>' +
-    bl.map(function (b) { var c = cals[b.defCal], w = SprayCalc.water(b, c), dl = SprayCalc.dil(b, L), f = dl && w && dl / w > ((L.settings || {}).concAbove || 1.05) ? Math.round(dl / w * 100) / 100 : null;
+    bl.map(function (b) { var c = cals[b.defCal], w = SprayCalc.water(b, c), dl = SprayCalc.dil(b, L, c), f = dl && w && dl / w > ((L.settings || {}).concAbove || 1.05) ? Math.round(dl / w * 100) / 100 : null;
       return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td><td>' + (b.trvDate ? dmy(b.trvDate) + (b.trvStage ? '<div class="small">' + esc(b.trvStage) + '</div>' : '') + (/TEST/i.test(b.trvNote || '') ? '<div class="small" style="color:#b3261e">test value</div>' : '') : '<b style="color:#b3261e">not measured</b>') + '</td><td class="n">' + (b.trvH ? n(b.trvH) + ' − ' + n(b.trvSkirt) + ' × ' + n(b.trvW) : '–') + '</td><td class="n">' + n(b.row) + '</td><td>' + V.speedCell(b) + '</td><td class="n">' + n(b.trv, 0) + '</td><td class="n">' + n(dl, 0) + (dl && dl !== b.dilute ? '<div class="small">min (TRV ' + n(b.dilute, 0) + ')</div>' : '') + '</td><td class="n">' + n(w, 0) + '</td><td class="n"><b>' + (f ? '×' + n(f) : dl && w ? '×1' : '–') + '</b></td></tr>'; }).join('') + '</table></div></div>';
   if (App.can('trv')) {
     h += '<div class="card"><h2>New measurement</h2><p class="small">Measure 5–10 trees in the middle of the block and type the averages in metres.</p>' +
       '<label>Block</label><select onchange="V._trv.block=this.value;V.trv()"><option value="">Pick…</option>' + bl.map(function (x) { return '<option value="' + esc(x.code) + '"' + (T.block === x.code ? ' selected' : '') + '>' + esc(x.code + ' – ' + x.cultivar + ' (row ' + (x.row || '?') + ' m)') + '</option>'; }).join('') + '</select>' +
       '<div class="row"><div><label>Date</label><input type="date" value="' + esc(T.date) + '" onchange="V._trv.date=this.value"></div><div><label>Growth stage</label><input value="' + esc(T.stage) + '" placeholder="e.g. Full canopy" onchange="V._trv.stage=this.value"></div></div>' +
-      '<div class="row"><div><label>Tree height (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.height) + '" oninput="V._trv.height=this.value;V.trvPrev()"></div><div><label>Skirt height (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.skirt) + '" oninput="V._trv.skirt=this.value;V.trvPrev()"></div><div><label>Tree width (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.width) + '" oninput="V._trv.width=this.value;V.trvPrev()"></div></div>' +
+      (function () { var sb = bl.filter(function (x) { return x.code === T.block; })[0], vn = sb && SprayCalc.vine(sb, L); V._trvVine = vn;
+        return vn ? '<div class="w info">' + esc(sb.code) + ' is a vine block: the water volume comes from the canopy wall (leaf wall area), not tree row volume. Measure the foliage wall: height of the leaves (bottom wire to top), width of the canopy, and pick the leaf density that looks most like the block.</div><label>Leaf density</label><select onchange="V._trv.density=this.value;V.trvPrev()"><option value="">Pick…</option>' + ((L.vine || {}).density || []).map(function (d) { return '<option' + (T.density === d.name ? ' selected' : '') + '>' + esc(d.name) + '</option>'; }).join('') + '</select>' : ''; })() +
+      '<div class="row"><div><label>' + (V._trvVine ? 'Canopy top' : 'Tree height') + ' (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.height) + '" oninput="V._trv.height=this.value;V.trvPrev()"></div><div><label>' + (V._trvVine ? 'Canopy bottom' : 'Skirt height') + ' (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.skirt) + '" oninput="V._trv.skirt=this.value;V.trvPrev()"></div><div><label>' + (V._trvVine ? 'Canopy width' : 'Tree width') + ' (m)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.width) + '" oninput="V._trv.width=this.value;V.trvPrev()"></div></div>' +
       '<div id="trvprev"></div>' +
       '<label>Notes</label><input value="' + esc(T.notes) + '" onchange="V._trv.notes=this.value">' +
       '<div class="bar"><button class="btn pri" onclick="V.trvSend()">Save measurement</button></div></div>';
@@ -663,9 +665,14 @@ V.trvPrev = function () {
   var el = $('trvprev'); if (!el) return;
   var L = App.L, T = V._trv, bl = L.blocks.filter(function (b) { return b.ha; }), b = bl.filter(function (x) { return x.code === T.block; })[0];
   if (!b) { el.innerHTML = ''; return; }
-  var f = b.dFactor || (bl.filter(function (x) { return x.crop === b.crop && x.dFactor; })[0] || {}).dFactor, r = SprayCalc.trv(T.height, T.skirt, T.width, b.row, f);
   var c = L.cals.filter(function (x) { return x.code === b.defCal; })[0], w = SprayCalc.water(b, c), ca = (L.settings || {}).concAbove || 1.05;
-  el.innerHTML = r ? '<div class="w info">TRV <b>' + n(r.trv, 0) + ' m³/ha</b>' + (r.dilute ? ' → dilute <b>' + n(r.dilute, 0) + ' L/ha</b>' + (w ? ' · sprayer ' + n(w, 0) + ' L/ha → strength <b>×' + n(r.dilute / w > ca ? Math.round(r.dilute / w * 100) / 100 : 1) + '</b>' : '') : ' (no dilute factor for this crop yet – add it on Master Data › Crops)') + (b.trv ? '<div class="small">Last measurement: ' + n(b.trv, 0) + ' m³/ha (' + dmy(b.trvDate) + ')</div>' : '') + '</div>' : '';
+  if (SprayCalc.vine(b, L)) {
+    var v = SprayCalc.vineDil(T.height, T.skirt, T.width, b.row, T.density || 'Dense', L);
+    el.innerHTML = v ? '<div class="w info">Leaf wall area <b>' + n(v.lwa, 0) + ' m²/ha</b> × width factor ' + n(v.fw) + ' × density factor ' + n(v.fd) + (T.density ? '' : ' (no density picked – Dense used)') + ' × ' + n((L.vine || {}).i || 0.037, 3) + ' L/m² → dilute <b>' + n(v.dilute, 0) + ' L/ha</b> before the sprayer factor' + (c && c.fs ? ' · with ' + esc(c.sprayer) + ' (×' + n(c.fs) + ') <b>' + n(Math.round(v.dilute * c.fs / 10) * 10, 0) + ' L/ha</b>' : ' · the sprayer factor is applied on the instruction') + '.</div>' : '';
+    return;
+  }
+  var f = b.dFactor || (bl.filter(function (x) { return x.crop === b.crop && x.dFactor; })[0] || {}).dFactor, r = SprayCalc.trv(T.height, T.skirt, T.width, b.row, f);
+  el.innerHTML = r ? '<div class="w info">TRV <b>' + n(r.trv, 0) + ' m³/ha</b>' + (r.dilute ? ' → dilute <b>' + n(r.dilute, 0) + ' L/ha</b>' + (w ? ' · sprayer ' + n(w, 0) + ' L/ha → strength <b>×' + n(r.dilute / w > ca ? Math.round(r.dilute / w * 100) / 100 : 1) + '</b>' : '') : ' (no dilute factor for this crop yet – set it on Master Data – Farm › Crops)') + '</div>' : '';
 };
 V.trvSend = function () {
   var T = V._trv; if (!T.block || !T.date || !(T.height > 0) || !(T.width > 0)) return toast('Pick the block and type height and canopy width.');
