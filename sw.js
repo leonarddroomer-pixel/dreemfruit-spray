@@ -1,5 +1,5 @@
 /* dreemFRUIT spray app – offline cache. Bump VERSION on every release so phones pick up the new files. */
-var VERSION = 'dfspray-v11';
+var VERSION = 'dfspray-v12';
 var FILES = ['./', 'index.html', 'calc.js', 'ppe.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(VERSION).then(function (c) { return c.addAll(FILES.map(function (f) { return new Request(f, { cache: 'reload' }); })); }).then(function () { return self.skipWaiting(); }));

@@ -70,7 +70,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v11';
+var VERSION = 'spray-v12';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -140,7 +140,7 @@ var App = {
     [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
     if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
     window.scrollTo(0, 0);
-    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, stock: V.stock, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, more: V.more })[v](arg);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, more: V.more })[v](arg);
     App.status();
   },
   /* send waiting records, then refresh lists and data */
@@ -506,7 +506,7 @@ V.calib = function () {
   var L = App.L, T = V._t = V._t || { date: today(), cal: '', out: '', speed: '', result: 'Pass', notes: '', photo: null };
   var c = L.cals.filter(function (x) { return x.code === T.cal; })[0];
   var dev = c && T.out && c.setOut ? (T.out - c.setOut) / c.setOut * 100 : null;
-  var h = '<div class="card"><h2>Calibration test</h2><p class="small">Fill-up test: measure the output (L/min) and the speed (km/h) at the set gear and RPM.</p>' +
+  var h = V.calMenu('calib') + '<div class="card"><h2>Fill-up test</h2><p class="small">Fill-up test: measure the output (L/min) and the speed (km/h) at the set gear and RPM.</p>' +
     '<label>Sprayer setting</label><select onchange="V._t.cal=this.value;V.calib()"><option value="">Pick…</option>' + L.cals.map(function (x) { return '<option value="' + esc(x.code) + '"' + (T.cal === x.code ? ' selected' : '') + '>' + esc(x.code + ' – ' + x.sprayer + ' / ' + x.tractor + ' (set ' + (x.setOut || '?') + ' L/min @ ' + (x.setSpeed || '?') + ' km/h)') + '</option>'; }).join('') + '</select>' +
     (c ? '<p class="small">Last test ' + dmy(c.last) + ' · next due ' + dmy(c.due) + ' · ' + esc(c.status) + '</p>' : '') +
     '<div class="row"><div><label>Date</label><input type="date" value="' + esc(T.date) + '" onchange="V._t.date=this.value"></div><div><label>Measured output (L/min)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.out) + '" onchange="V._t.out=this.value;V.calib()"></div><div><label>Measured speed (km/h)</label><input type="number" inputmode="decimal" step="any" value="' + esc(T.speed) + '" onchange="V._t.speed=this.value"></div></div>' +
@@ -645,9 +645,9 @@ V.trv = function () {
   var bl = L.blocks.filter(function (b) { return b.ha; });
   var fac = function (b) { if (b.dFactor) return b.dFactor; var o = bl.filter(function (x) { return x.crop === b.crop && x.dFactor; })[0]; return o ? o.dFactor : null; };
   var h = '<div class="card"><h2>Tree row volume (TRV)</h2><p class="small">TRV m³/ha = (tree height − skirt height) × canopy width × 10 000 ÷ row width. Dilute volume = TRV × the crop\'s factor (L per m³). The spray instruction makes the mix stronger by dilute ÷ sprayer L/ha (e.g. 1 500 ÷ 500 = ×3). Measure at the start of the season and again when the canopy has grown.</p>' +
-    '<div class="tw"><table><tr><th>Block</th><th>Cultivar</th><th>Measured</th><th class="n">Height − skirt × width (m)</th><th class="n">Row (m)</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha</th><th class="n">Sprayer L/ha</th><th class="n">Strength</th></tr>' +
+    '<div class="tw"><table><tr><th>Block</th><th>Cultivar</th><th>Measured</th><th class="n">Height − skirt × width (m)</th><th class="n">Row (m)</th><th>Speed km/h</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha</th><th class="n">Sprayer L/ha</th><th class="n">Strength</th></tr>' +
     bl.map(function (b) { var c = cals[b.defCal], w = SprayCalc.water(b, c), dl = SprayCalc.dil(b, L), f = dl && w && dl / w > ((L.settings || {}).concAbove || 1.05) ? Math.round(dl / w * 100) / 100 : null;
-      return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td><td>' + (b.trvDate ? dmy(b.trvDate) + (b.trvStage ? '<div class="small">' + esc(b.trvStage) + '</div>' : '') + (/TEST/i.test(b.trvNote || '') ? '<div class="small" style="color:#b3261e">test value</div>' : '') : '<b style="color:#b3261e">not measured</b>') + '</td><td class="n">' + (b.trvH ? n(b.trvH) + ' − ' + n(b.trvSkirt) + ' × ' + n(b.trvW) : '–') + '</td><td class="n">' + n(b.row) + '</td><td class="n">' + n(b.trv, 0) + '</td><td class="n">' + n(dl, 0) + (dl && dl !== b.dilute ? '<div class="small">min (TRV ' + n(b.dilute, 0) + ')</div>' : '') + '</td><td class="n">' + n(w, 0) + '</td><td class="n"><b>' + (f ? '×' + n(f) : dl && w ? '×1' : '–') + '</b></td></tr>'; }).join('') + '</table></div></div>';
+      return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td><td>' + (b.trvDate ? dmy(b.trvDate) + (b.trvStage ? '<div class="small">' + esc(b.trvStage) + '</div>' : '') + (/TEST/i.test(b.trvNote || '') ? '<div class="small" style="color:#b3261e">test value</div>' : '') : '<b style="color:#b3261e">not measured</b>') + '</td><td class="n">' + (b.trvH ? n(b.trvH) + ' − ' + n(b.trvSkirt) + ' × ' + n(b.trvW) : '–') + '</td><td class="n">' + n(b.row) + '</td><td>' + V.speedCell(b) + '</td><td class="n">' + n(b.trv, 0) + '</td><td class="n">' + n(dl, 0) + (dl && dl !== b.dilute ? '<div class="small">min (TRV ' + n(b.dilute, 0) + ')</div>' : '') + '</td><td class="n">' + n(w, 0) + '</td><td class="n"><b>' + (f ? '×' + n(f) : dl && w ? '×1' : '–') + '</b></td></tr>'; }).join('') + '</table></div></div>';
   if (App.can('trv')) {
     h += '<div class="card"><h2>New measurement</h2><p class="small">Measure 5–10 trees in the middle of the block and type the averages in metres.</p>' +
       '<label>Block</label><select onchange="V._trv.block=this.value;V.trv()"><option value="">Pick…</option>' + bl.map(function (x) { return '<option value="' + esc(x.code) + '"' + (T.block === x.code ? ' selected' : '') + '>' + esc(x.code + ' – ' + x.cultivar + ' (row ' + (x.row || '?') + ' m)') + '</option>'; }).join('') + '</select>' +
@@ -670,6 +670,93 @@ V.trvPrev = function () {
 V.trvSend = function () {
   var T = V._trv; if (!T.block || !T.date || !(T.height > 0) || !(T.width > 0)) return toast('Pick the block and type height and canopy width.');
   Store.queue('trv', { trv: T }, 'TRV ' + T.block); V._trv = null; toast('Saved – sending…'); App.sync(true).then(V.trv);
+};
+
+
+/* ---- calibration tools (v12): nozzle charts, catch test per pressure, speed test, speed per block ---- */
+V.calMenu = function (on) {
+  var t = [['calib', 'Fill-up test'], ['catch', 'Catch test'], ['speed', 'Speed test'], ['nozzles', 'Nozzle charts']];
+  return '<div class="bar noprint" style="margin:0 0 10px">' + t.map(function (x) { return '<button class="btn' + (x[0] === on ? ' pri' : '') + '" onclick="App.show(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div>';
+};
+V.speedCell = function (b) {
+  var v = b.speed || '';
+  if (!App.can('trv')) return v ? n(v, 1) : '–';
+  return '<select style="min-width:5em" onchange="V.setSpeed(\'' + esc(b.code) + '\',this.value)">' + (v ? '' : '<option value="">–</option>') + ['4.2', '3.4'].map(function (x) { return '<option' + (Number(x) === v ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select>';
+};
+V.setSpeed = function (code, v) {
+  var b = App.L.blocks.filter(function (x) { return x.code === code; })[0]; if (b) { b.speed = Number(v); Store.set('lists', App.L); }
+  Store.queue('blockspeed', { b: { block: code, speed: Number(v) } }, 'Speed ' + code); toast(code + ': ' + v + ' km/h – sending…'); App.sync();
+};
+// nozzle flow at a whole bar (catalogue) and droplet class (nearest chart row)
+V.nz = function (name) { var C = App.L.nozzleChart || { nozzles: [] }; name = String(name || '').toLowerCase(); return C.nozzles.filter(function (z) { return z.name.toLowerCase() === name; })[0]; };
+V.flowAt = function (name, bar) { var C = App.L.nozzleChart || {}, z = V.nz(name); if (!z) return null; var i = (C.bars || []).indexOf(Number(bar)); return i >= 0 ? z.flow[i] : null; };
+V.dropAt = function (name, bar) { var C = App.L.nozzleChart || {}, z = V.nz(name); if (!z || !C.dropBars) return ''; var best = null; C.dropBars.forEach(function (b) { if (best == null || Math.abs(b - bar) < Math.abs(best - bar)) best = b; }); return z.drops[best] || ''; };
+V.nozzles = function () {
+  var C = App.L.nozzleChart, st = App.L.settings || {}, lo = st.pLo || 8, hi = st.pHi || 12;
+  if (!C || !C.nozzles.length) { $('main').innerHTML = V.calMenu('nozzles') + '<div class="card">Nozzle charts come with the next list update – ☰ › Refresh lists.</div>'; return; }
+  var bars = C.bars.filter(function (b) { return b <= 20; }), M = C.measured || {}, sh = function (b) { return b >= lo && b <= hi ? ' style="background:#eef3f8"' : ''; };
+  var h = V.calMenu('nozzles') + '<div class="card"><h2>Nozzle charts – flow (L/min per nozzle)</h2><p class="small">Albuz catalogue for new nozzles. Shaded = your pressure range (' + lo + '–' + hi + ' bar). <b>Bold</b> under a figure = your measured average from catch tests in the last 12 months. Flow rises with the square root of pressure: 4× the pressure gives only about 2× the flow.</p><div class="tw"><table><tr><th>Nozzle</th>' + bars.map(function (b) { return '<th class="n"' + sh(b) + '>' + b + ' bar</th>'; }).join('') + '</tr>' +
+    C.nozzles.map(function (z) { return '<tr><td><b>' + esc(z.colour || z.name) + '</b></td>' + bars.map(function (b) { var m = M[z.name.toLowerCase() + ' @ ' + b], f = z.flow[C.bars.indexOf(b)];
+      return '<td class="n"' + sh(b) + '>' + (f != null ? n(f) : '–') + (m ? '<div><b>' + n(m.avg) + '</b> <span class="small">' + (f ? (m.avg >= f ? '+' : '') + n((m.avg / f - 1) * 100, 0) + '%' : '') + '</span></div>' : '') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+  if (C.dropBars && C.dropBars.length) h += '<div class="card"><h2>Droplet size by pressure</h2><p class="small">VF = very fine (under 159 µm) · F = fine (159–231 µm) · M = medium. From the Albuz chart; between chart rows the nearer row applies.</p><div class="tw"><table><tr><th>Nozzle</th>' + C.dropBars.map(function (b) { return '<th class="n">' + b + ' bar</th>'; }).join('') + '</tr>' +
+    C.nozzles.filter(function (z) { return Object.keys(z.drops).length; }).map(function (z) { return '<tr><td><b>' + esc(z.colour || z.name) + '</b></td>' + C.dropBars.map(function (b) { return '<td class="n">' + esc(z.drops[b] || '–') + '</td>'; }).join('') + '</tr>'; }).join('') + '</table></div></div>';
+  h += '<div class="card"><p>Try nozzle sets and pressures for a target L/ha or for each block\'s TRV in the <a href="https://claude.ai/artifact/W8q9BqNbQ2QuA8W2KhGzZh" target="_blank">calibration simulator</a>.</p></div>';
+  $('main').innerHTML = h;
+};
+V.catchT = function () {
+  var L = App.L, st = L.settings || {}, K = V._c = V._c || { date: today(), setup: '', pressure: st.pLo || 8, alt: false, cal: '', ml: {}, notes: '', photo: null };
+  var S = (L.setups || []).filter(function (x) { return x.nozzles.length; }), su = S.filter(function (x) { return x.code === K.setup; })[0];
+  var h = V.calMenu('catch') + '<div class="card"><h2>Catch test – nozzle by nozzle</h2><p class="small">Run at the set gear and RPM with clean water. Hold a hose over each nozzle for <b>30 seconds</b> and type the mL caught. Do it once a season at every pressure you spray at. More than 10% above the catalogue = worn, replace; more than 10% below = blocked or worn.</p>' +
+    '<label>Nozzle setup</label><select onchange="V._c.setup=this.value;V._c.ml={};V.catchT()"><option value="">Pick…</option>' + S.map(function (x) { return '<option value="' + esc(x.code) + '"' + (K.setup === x.code ? ' selected' : '') + '>' + esc(x.name || x.code) + ' (' + esc(x.sprayer) + ')</option>'; }).join('') + '</select>' +
+    '<div class="row"><div><label>Date</label><input type="date" value="' + esc(K.date) + '" onchange="V._c.date=this.value"></div><div><label>Pressure (bar)</label><select onchange="V._c.pressure=+this.value;V.catchT()">' + [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20].map(function (b) { return '<option' + (b === +K.pressure ? ' selected' : '') + '>' + b + '</option>'; }).join('') + '</select></div>' +
+    '<div><label>Nozzles tested</label><select onchange="V._c.alt=this.value===\'2\';V._c.ml={};V.catchT()"><option value="1"' + (K.alt ? '' : ' selected') + '>Main nozzles</option><option value="2"' + (K.alt ? ' selected' : '') + '>2nd (swivelled) nozzles</option></select></div></div>';
+  K.bad = false;
+  if (su) {
+    var tot = 0, cat = 0, bad = 0, any = 0;
+    h += '<div class="tw"><table><tr><th>Side · pos</th><th>Nozzle</th><th class="n">mL in 30 s</th><th class="n">L/min</th><th class="n">Catalogue</th><th class="n">Diff</th><th></th></tr>' + su.nozzles.map(function (z) {
+      var nm = K.alt ? z.alt : z.nozzle; if (!nm) return '<tr><td>' + esc(z.side + ' ' + z.pos) + '</td><td colspan="6" class="small">no 2nd nozzle recorded (Calibration Nozzles column H)</td></tr>';
+      var ml = K.ml[z.id], a = ml > 0 ? ml / 500 : null, f = V.flowAt(nm, K.pressure), d = a != null && f ? (a / f - 1) * 100 : null, s = d == null ? '' : Math.abs(d) <= 10 ? 'OK' : d > 10 ? 'Worn – replace' : 'Low – blocked or worn';
+      if (f) cat += f; if (a != null) { tot += a; any++; } if (s && s !== 'OK') bad++;
+      return '<tr><td>' + esc(z.side + ' ' + z.pos) + (z.open ? '' : ' <span class="small">(closed)</span>') + '</td><td>' + esc(nm.replace(/^Albuz ATR 80 /i, '')) + '</td><td class="n"><input type="number" inputmode="numeric" style="width:6em" value="' + esc(ml || '') + '" onchange="V._c.ml[\'' + esc(z.id) + '\']=+this.value;V.catchT()"></td><td class="n">' + (a != null ? n(a) : '') + '</td><td class="n">' + (f ? n(f) : '?') + '</td><td class="n">' + (d != null ? (d >= 0 ? '+' : '') + n(d, 1) + '%' : '') + '</td><td>' + (s ? '<b style="color:' + (s === 'OK' ? '#2e7d32' : '#b3261e') + '">' + s + '</b>' : '') + '</td></tr>'; }).join('') + '</table></div>';
+    if (any) h += '<div class="w ' + (bad ? 'warn' : 'info') + '">Measured <b>' + n(tot) + ' L/min</b> from ' + any + ' nozzle' + (any > 1 ? 's' : '') + ' (catalogue ' + n(cat) + ' L/min for all ' + su.nozzles.length + ' at ' + K.pressure + ' bar)' + (bad ? ' · ' + bad + ' nozzle' + (bad > 1 ? 's' : '') + ' outside ±10% – replace or clean before spraying.' : ' · all within ±10%.') + '</div>';
+    K.bad = bad > 0;
+  }
+  h += '<label>Calibration it belongs to (optional)</label><select onchange="V._c.cal=this.value"><option value="">None – pressure test only</option>' + L.cals.map(function (x) { return '<option value="' + esc(x.code) + '"' + (K.cal === x.code ? ' selected' : '') + '>' + esc(x.code) + '</option>'; }).join('') + '</select>' +
+    '<label>Notes</label><input value="' + esc(K.notes) + '" onchange="V._c.notes=this.value">' +
+    '<label>Photo (optional)</label><input type="file" accept="image/*" capture="environment" onchange="V.photo(this,function(p){V._c.photo=p;toast(\'Photo ready\')})">' +
+    '<div class="bar"><button class="btn pri" onclick="V.catchSend()">Save catch test</button></div></div>';
+  $('main').innerHTML = h;
+};
+V.catchSend = function () {
+  var K = V._c, su = (App.L.setups || []).filter(function (x) { return x.code === K.setup; })[0];
+  if (!su) return toast('Pick the nozzle setup.');
+  var rd = su.nozzles.filter(function (z) { return K.ml[z.id] > 0; }).map(function (z) { return { id: z.id, ml: K.ml[z.id] }; });
+  if (!rd.length) return toast('Type the mL for at least one nozzle.');
+  Store.queue('catch', { c: { date: K.date, setup: K.setup, pressure: K.pressure, alt: K.alt, cal: K.cal, readings: rd, notes: K.notes, photo: K.photo, bad: K.bad } }, 'Catch test ' + K.setup + ' ' + K.pressure + ' bar');
+  V._c = null; toast('Saved – sending…'); App.sync(true).then(function () { App.show('catch'); });
+};
+V.speedT = function () {
+  var L = App.L, P = V._s = V._s || { date: today(), tractor: '', gear: '', rpm: '', dist: 100, sec: '', notes: '' };
+  var kmh = P.dist > 0 && P.sec > 0 ? P.dist / P.sec * 3.6 : null, st = L.settings || {};
+  var h = V.calMenu('speed') + '<div class="card"><h2>Speed test</h2><p class="small">Mark 100 m in an orchard row. Drive in at the gear and RPM you spray with; start the stopwatch at the first mark and stop it at the second. Do it in the fast gear (aim ' + (st.dSpeed || 4.2) + ' km/h) and the slow gear (3.4 km/h) on each tractor.</p>' +
+    '<div class="row"><div><label>Tractor</label><select onchange="V._s.tractor=this.value"><option value="">Pick…</option>' + (L.tractors || []).map(function (x) { return '<option value="' + esc(x.code) + '"' + (P.tractor === x.code ? ' selected' : '') + '>' + esc(x.code + ' – ' + x.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div><label>Gear</label><input value="' + esc(P.gear) + '" placeholder="e.g. B1" onchange="V._s.gear=this.value"></div><div><label>Engine RPM</label><input type="number" inputmode="numeric" value="' + esc(P.rpm) + '" onchange="V._s.rpm=this.value"></div></div>' +
+    '<div class="row"><div><label>Date</label><input type="date" value="' + esc(P.date) + '" onchange="V._s.date=this.value"></div><div><label>Distance (m)</label><input type="number" inputmode="decimal" value="' + esc(P.dist) + '" onchange="V._s.dist=+this.value;V.speedT()"></div><div><label>Seconds</label><input type="number" inputmode="decimal" step="0.1" value="' + esc(P.sec) + '" onchange="V._s.sec=+this.value;V.speedT()"></div></div>' +
+    '<div class="bar"><button class="btn" id="swbtn" style="min-width:12em;font-size:18px" onclick="V.stopwatch()">' + (V._sw ? '■ Stop' : '▶ Start stopwatch') + '</button></div>' +
+    (kmh ? '<div class="w info" style="font-size:20px">Speed <b>' + n(kmh, 2) + ' km/h</b></div>' : '') +
+    '<label>Notes</label><input value="' + esc(P.notes) + '" onchange="V._s.notes=this.value">' +
+    '<div class="bar"><button class="btn pri" onclick="V.speedSend()">Save speed test</button></div></div>';
+  var T = (L.speedTests || []).slice().sort(function (a, b) { return (b.date || '').localeCompare(a.date || ''); });
+  h += '<div class="card"><h2>Speed tests on record</h2>' + (T.length ? '<div class="tw"><table><tr><th>Date</th><th>Tractor</th><th>Gear</th><th class="n">RPM</th><th class="n">km/h</th><th></th></tr>' + T.map(function (t) { return '<tr><td>' + dmy(t.date) + '</td><td>' + esc(t.tractor) + '</td><td>' + esc(t.gear) + '</td><td class="n">' + esc(t.rpm) + '</td><td class="n"><b>' + (t.kmh ? n(t.kmh, 2) : '–') + '</b></td><td class="small">' + (/TEST/i.test(t.notes) ? 'test value' : '') + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">None yet.</div>') + '</div>';
+  $('main').innerHTML = h;
+};
+V.stopwatch = function () {
+  if (!V._sw) { V._sw = Date.now(); V._swT = setInterval(function () { var b = $('swbtn'); if (!b) return clearInterval(V._swT); b.textContent = '■ Stop  ' + ((Date.now() - V._sw) / 1000).toFixed(1) + ' s'; }, 100); return; }
+  clearInterval(V._swT); V._s.sec = Math.round((Date.now() - V._sw) / 100) / 10; V._sw = null; V.speedT();
+};
+V.speedSend = function () {
+  var P = V._s; if (!P.tractor || !P.gear || !(P.dist > 0) || !(P.sec > 0)) return toast('Pick the tractor, type the gear and time the run.');
+  Store.queue('speed', { s: P }, 'Speed test ' + P.tractor + ' ' + P.gear); V._s = null; toast('Saved – sending…'); App.sync(true).then(function () { App.show('speed'); });
 };
 
 /* ---- more ---- */
