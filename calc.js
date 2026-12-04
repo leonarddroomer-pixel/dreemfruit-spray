@@ -9,10 +9,19 @@
   C.water = function (block, cal, override) {
     if (override > 0) return override;
     if (!cal || !cal.out || !cal.speed) return null;
-    var w = cal.swath > 0 ? cal.swath : block.row;
+    var w = C.passW(block, cal);
     if (!w) return null;
     return Math.round(600 * cal.out / (cal.speed * w));
   };
+  /** Spray pattern of a calibration (Calibrations › Spray pattern). Blank = old rule: a swath width means a full-cover boom, else every row. */
+  C.pattern = function (cal) { if (!cal) return ''; if (cal.pattern) return cal.pattern; return cal.swath > 0 ? 'Full cover (boom)' : 'Every row, both sides'; };
+  C.nth = function (cal) { var n = cal && Number(cal.nth); return n > 1 ? n : 1; };
+  /** Ground the sprayer covers per pass (m): the boom width for full cover, else row width × every nth row (bait every 2nd row = 2 rows). */
+  C.passW = function (block, cal) { return C.pattern(cal) === 'Full cover (boom)' ? cal.swath : (block.row ? block.row * C.nth(cal) : null); };
+  /** Wetted strip: L/ha on the sprayed strip itself. */
+  C.stripWater = function (block, cal) { return C.pattern(cal) === 'Wetted strip' && cal.swath > 0 && cal.out && cal.speed ? Math.round(600 * cal.out / (cal.speed * cal.swath)) : null; };
+  /** TRV strength (concentrate) only for a mistblower spraying every row: not for booms, wetted strips, bait or knapsacks. */
+  C.trvOn = function (cal) { if (!cal) return true; if (/boom|bait|knapsack|herbicide/i.test(cal.type || '')) return false; return C.pattern(cal) === 'Every row, both sides'; };
 
   /** One line per block × product. ins = {blocks:[{block, ha, water}], products:[{prod, dose, basis, unit, asApplied, pest}], cal, planned}; L = lists */
   /** Active ingredient name → comparison key (spelling variants in the supermarket lists). */
@@ -43,6 +52,7 @@
       Below the 'concentrate above' setting it is ×1 (never weaker than dilute). */
   C.autoX = function (ins, L) {
     var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
+    if (cal && !C.trvOn(cal)) return 1;
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
     var conc = (L.settings && L.settings.concAbove) || 1.05, d = 0, w = 0;
     (ins.blocks || []).forEach(function (ib) {
@@ -54,7 +64,7 @@
     var x = d / w; return x > conc ? r2(x, 2) : 1;
   };
   /** The strength actually used: the one typed on the instruction, else the automatic one. */
-  C.tankX = function (ins, L) { var t = Number(ins.tankX); return t > 0 ? t : C.autoX(ins, L); };
+  C.tankX = function (ins, L) { var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0]; if (cal && !C.trvOn(cal)) return 1; var t = Number(ins.tankX); return t > 0 ? t : C.autoX(ins, L); };
 
   C.lines = function (ins, L) {
     var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
@@ -66,7 +76,7 @@
       var b = B[ib.block]; if (!b) return;
       var ha = ib.ha > 0 ? ib.ha : b.ha;
       var water = C.water(b, cal, ib.water);
-      var dil = C.dil(b, L), dilRaised = !!dil && (!b.dilute || b.dilute < dil);
+      var trv = C.trvOn(cal), dil = trv ? C.dil(b, L) : null, dilRaised = !!dil && (!b.dilute || b.dilute < dil);
       (ins.products || []).forEach(function (ip) {
         var p = P[ip.prod] || { code: ip.prod, name: ip.prod, unit: '' };
         var basis = ip.basis || 'per 100 L water';
@@ -77,12 +87,12 @@
         var d = Number(ip.dose) || 0, q = null;
         if (basis === 'per 100 L water') q = wt != null ? d * cf * wt / 100 * uf : null;
         else if (basis === 'per ha') q = d * ha * uf;
-        else if (basis === 'per ha wetted strip') q = cal && cal.swath && b.row ? d * ha * cal.swath / b.row * uf : null;
+        else if (basis === 'per ha wetted strip') q = C.pattern(cal) !== 'Wetted strip' ? d * ha * uf : cal.swath && b.row ? d * ha * cal.swath / (b.row * C.nth(cal)) * uf : null; // full cover = whole ha
         else if (basis === 'per tree') q = b.trees && b.ha ? d * b.trees * ha / b.ha * uf : null;
         else if (basis === '% v/v') q = wt != null ? d / 100 * wt : null;
         if (q != null) q = r2(q, 3);
         var pr = (L.prices || {})[p.code];
-        out.push({ block: b.code, crop: b.crop, ha: ha, water: water, dilute: dil, dilTrv: b.dilute || null, dilRaised: dilRaised, cf: cf, need: need, pct: need && basis === 'per 100 L water' && !ip.asApplied ? Math.round(cf / need * 100) : null, waterTotal: wt, prod: p.code, name: p.name, unit: p.unit,
+        out.push({ block: b.code, crop: b.crop, ha: ha, water: water, stripWater: C.stripWater(b, cal), dilute: dil, dilTrv: b.dilute || null, dilRaised: dilRaised, cf: cf, need: need, pct: need && basis === 'per 100 L water' && !ip.asApplied ? Math.round(cf / need * 100) : null, waterTotal: wt, prod: p.code, name: p.name, unit: p.unit,
           dose: d, basis: basis, doseUnit: ip.unit, dose100: basis === 'per 100 L water' ? r2(d * cf, 1) : null, qty: q,
           price: pr ? pr.price : null, priceSrc: pr ? pr.src : '', cost: pr && q != null ? r2(q * pr.price, 2) : null, pest: ip.pest });
       });
@@ -190,7 +200,7 @@
         var cal2 = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0], tips = [], seenR = {};
         lines.forEach(function (l) {
           var b = B[l.block]; if (!b || !l.dilute || !cal2 || !cal2.out || seenR[b.row]) return; seenR[b.row] = 1;
-          var aim = C.aimWater(l.dilute, L), sp = aim && b.row ? Math.round(600 * cal2.out / (aim * (cal2.swath || b.row)) * 10) / 10 : null;
+          var aim = C.aimWater(l.dilute, L), pw = C.passW(b, cal2), sp = aim && pw ? Math.round(600 * cal2.out / (aim * pw) * 10) / 10 : null;
           if (sp) tips.push(b.row + ' m rows: about ' + aim + ' L/ha → ' + sp + ' km/h at ' + cal2.out + ' L/min (or change nozzles/pressure)');
         });
         add('warn', 'Tank strength ×' + X + ' is ' + (X < tLo ? 'below' : 'above') + ' the ' + tLo + '–' + tHi + '× aim. ' + (X < tLo ? 'The sprayer puts out too much water – spray less water per ha. ' : 'The sprayer puts out too little water – spray more water per ha. ') + (tips.length ? 'For ×' + ((tLo + tHi) / 2) + ': ' + tips.join('; ') + '. Use a calibrated setting.' : ''));
