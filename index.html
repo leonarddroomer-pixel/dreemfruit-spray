@@ -70,7 +70,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v20';
+var VERSION = 'spray-v21';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -110,7 +110,7 @@ var App = {
     $('nav').style.display = 'none';
     var users = Store.get('users', []);
     $('main').innerHTML = '<div class="card login"><h2>Sign in</h2><p class="small">Tap your name, then type your PIN.</p><div class="who" id="who">' +
-      (users.length ? users.map(function (u) { return '<button onclick="App.pick(\'' + esc(u.code) + '\')"><b>' + esc(u.name) + '</b><small>' + esc(u.role) + '</small></button>'; }).join('') : '<p class="small">Loading names…</p>') +
+      (users.length ? users.map(function (u) { return '<button onclick="App.pick(\'' + esc(u.code) + '\')"><b>' + esc(u.name) + '</b>' + (u.role ? '<small>' + esc(u.role) + '</small>' : '') + '</button>'; }).join('') : '<p class="small">Loading names…</p>') +
       '</div><div id="pinbox" style="display:none"><label id="pinlab">PIN</label><input id="pin" type="password" inputmode="numeric" autocomplete="off"><div class="bar"><button class="btn pri" onclick="App.signIn()">Sign in</button></div></div></div>';
     Store.post({ action: 'users' }).then(function (d) { Store.set('users', d.users); if (!users.length) App.login(); }).catch(function () { if (!users.length) $('who').innerHTML = '<p class="small">No connection. Open the app once with signal to load the names.</p>'; });
   },
