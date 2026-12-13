@@ -70,7 +70,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v14';
+var VERSION = 'spray-v16';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -140,7 +140,7 @@ var App = {
     [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
     if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
     window.scrollTo(0, 0);
-    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, more: V.more })[v](arg);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, paid: V.paid, prog: V.prog, deliv: V.deliv, more: V.more })[v](arg);
     App.status();
   },
   /* send waiting records, then refresh lists and data */
@@ -157,6 +157,8 @@ var App = {
         q.shift(); Store.set('outbox', q); sent++;
         if (r.notes && r.notes.length) toast(r.notes.join(' '), 7000);
         if (it.action === 'save' && r.id) App.mapId(it.payload.instr._local, r);
+        if (it.action === 'label' && r.at) Labels.put(it.payload.lb.code, { at: r.at, b64: it.payload.lb.thumb });
+        if (it.action === 'count' && r.diffs) Store.set('lastCount', { id: r.id, mode: r.mode, diffs: r.diffs });
         return step();
       }).catch(function (e) {
         if (/Failed to fetch|NetworkError|Load failed/i.test(e.message)) throw e;
@@ -165,7 +167,7 @@ var App = {
       });
     };
     return App._p = step().then(function () { return Promise.all([Store.call('lists'), Store.call('data')]); }).then(function (r) {
-      App.L = r[0]; App.D = r[1]; Store.set('lists', App.L); Store.set('data', App.D);
+      App.L = r[0]; App.D = r[1]; Store.set('lists', App.L); Store.set('data', App.D); Labels.sync();
       if (r[0].user) { App.session.can = r[0].user.can; App.session.role = r[0].user.role; Store.set('session', App.session); }
       if (loud || sent) toast((sent ? sent + ' sent. ' : '') + 'Up to date.');
       if (failed.length) alert('Not saved:\n' + failed.join('\n') + '\n\nOpen ☰ to see them.');
@@ -179,6 +181,43 @@ var App = {
 
 /* ---------------- views ---------------- */
 var V = {};
+/* ---- consultant's programme → drafts (needs signal: reads the programme sheet on the receiver) ---- */
+V.nextMonday = function () { var d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+V.prog = function () {
+  var G = V._pg = V._pg || { week: V.nextMonday(), data: null, sel: {} };
+  var h = '<div class="card"><h2>Drafts from the consultant\'s programme</h2><p class="small">Reads the week on the shared spray programme (every tab on its Blocks tab). One draft per group of blocks with exactly the same products and doses. Products and blocks are matched through the programme\'s Names and Blocks tabs; anything else is shown as a flag, never guessed. Target pests are not in the programme – add them in each draft before issuing.</p>' +
+    '<div class="row"><div><label>Week (any day in it)</label><input type="date" value="' + esc(G.week) + '" onchange="V._pg.week=this.value;V._pg.data=null;V.prog()"></div></div>' +
+    '<div class="bar"><button class="btn pri" onclick="V.progLoad()">Read the programme</button><button class="btn" onclick="App.show(\'today\')">Back</button></div></div>';
+  var D = G.data;
+  if (D) {
+    h += '<div class="card"><h2>' + esc(D.wk || '') + ' · week of ' + dmy(D.week) + '</h2>' + (D.groups.length ? D.groups.map(function (g, i) {
+      var on = !g.made && G.sel[g.key] !== false;
+      return '<div class="it" style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" style="width:auto;margin-top:4px"' + (g.made ? ' disabled' : '') + (on ? ' checked' : '') + ' onchange="V._pg.sel[V._pg.data.groups[' + i + '].key]=this.checked">' +
+        '<div><b>' + esc(g.tab) + ': ' + esc(g.labels.join(', ')) + '</b>' + (g.made ? ' <span class="pill Done">already made ' + esc(g.made) + '</span>' : '') +
+        '<div class="small">Blocks ' + esc(g.blocks.map(function (b) { return b.block; }).join(', ')) + '</div>' +
+        '<div>' + g.prods.map(function (p) { return esc(p.name) + ' <b>' + (p.dose !== '' ? n(p.dose) + ' ' + esc(p.unit) + (p.basis === 'per ha' ? '/ha' : '/100 L') : 'no dose') + '</b>'; }).join(' + ') + '</div>' +
+        (g.notes.length ? '<div class="small">Notes: ' + esc(g.notes.join(' · ')) + '</div>' : '') +
+        (g.flags.length ? '<div class="w warn">' + g.flags.map(esc).join('<br>') + '</div>' : '') + '</div></div>';
+    }).join('') : '<div class="empty">Nothing to spray in this week.</div>') + '</div>';
+    if (D.skipped.length) h += '<div class="card"><h2>Not drafted</h2>' + D.skipped.map(function (s) { return '<div class="small"><b>' + esc(s.tab) + (s.label ? ' ' + esc(s.label) : '') + '</b>: ' + esc(s.why) + '</div>'; }).join('') + '</div>';
+    var nsel = D.groups.filter(function (g) { return !g.made && G.sel[g.key] !== false; }).length;
+    if (nsel) h += '<div class="bar"><button class="btn pri" onclick="V.progMake()">Make ' + nsel + ' draft' + (nsel > 1 ? 's' : '') + '</button></div>';
+  }
+  $('main').innerHTML = h;
+};
+V.progLoad = function () {
+  if (!navigator.onLine) return toast('Needs signal – the programme is read on the server.');
+  $('main').insertAdjacentHTML('beforeend', '<div class="card">Reading the programme…</div>');
+  Store.call('progpreview', { week: V._pg.week }).then(function (d) { V._pg.data = d; V._pg.sel = {}; V.prog(); }).catch(function (e) { toast(e.message, 7000); V.prog(); });
+};
+V.progMake = function () {
+  var G = V._pg, keys = G.data.groups.filter(function (g) { return !g.made && G.sel[g.key] !== false; }).map(function (g) { return g.key; });
+  if (!keys.length) return;
+  toast('Making drafts…');
+  Store.call('progmake', { week: G.week, keys: keys }).then(function (r) {
+    toast(r.made.length + ' draft(s) made: ' + r.made.map(function (m) { return m.no; }).join(', '), 7000); G.data = null; App.sync().then(function () { App.show('today'); });
+  }).catch(function (e) { toast('Not made: ' + e.message, 8000); });
+};
 V.today = function () {
   var D = App.D || { instructions: [], stock: [] }, L = App.L, ins = D.instructions || [], loc = Store.get('drafts', {});
   var dr = ins.filter(function (o) { return o.Status === 'Draft'; }), is = ins.filter(function (o) { return o.Status === 'Issued'; }), dn = ins.filter(function (o) { return o.Status === 'Done'; });
@@ -194,6 +233,7 @@ V.today = function () {
     var id = local ? o._local : o['Instruction ID'];
     return '<div class="it" onclick="App.show(\'edit\',\'' + esc(id) + '\')"><span class="pill ' + esc(local ? 'Draft' : o.Status) + '">' + esc(local ? 'Not sent' : o.Status) + '</span> <b>' + esc(local ? (o.no || 'new') : o['Instruction no.']) + '</b> · ' + esc(dmy(local ? o.planned : o['Planned date'])) + '<div>' + esc(bl) + '</div><div class="small">' + esc(pr) + '</div></div>';
   };
+  if (App.can('draft')) h += '<div class="bar"><button class="btn" onclick="App.show(\'prog\')">📅 Make drafts from the consultant\'s programme</button></div>';
   h += '<div class="card"><h2>Open instructions</h2><div class="list">' + (locals.map(function (o) { return item(o, true); }).join('') + dr.concat(is).map(function (o) { return item(o); }).join('') || '<div class="empty">Nothing open.</div>') + '</div></div>';
   if (short.length) h += '<div class="card"><h2>Stock short for the next 2 weeks</h2>' + V.stockTable(short) + '</div>';
   if (due.length) h += '<div class="card"><h2>Calibration test due</h2>' + due.map(function (c) { return '<div>' + esc(c.code) + ' (' + esc(c.sprayer) + ') – due ' + dmy(c.due) + '</div>'; }).join('') + '</div>';
@@ -407,7 +447,7 @@ V.sheet = function (id) {
   var seen = {}, wb = lines.filter(function (l) { if (seen[l.block]) return false; seen[l.block] = 1; return true; });
   var maxDays = Math.max.apply(null, ins.products.map(function (p) { return (P[p.prod] || {}).days || 0; }));
   h += '<h3>Blocks</h3><div class="tw"><table><tr><th>Block</th><th>Cultivar</th><th class="n">ha</th><th class="n">Water L/ha</th><th class="n">Water L</th><th>Safe to harvest from</th></tr>' +
-    wb.map(function (l) { var b = B[l.block] || {}; return '<tr><td><b>' + esc(l.block) + '</b></td><td>' + esc(b.cultivar || '') + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.waterTotal, 0) + '</td><td>' + (planned && maxDays ? dmy(SprayCalc.addDays(planned, maxDays)) + ' <span class="small">(if sprayed ' + dmy(planned) + ')</span>' : '–') + '</td></tr>'; }).join('') + '</table></div>';
+    wb.map(function (l) { var b = B[l.block] || {}, st = (L.settings || {}).shortTree; return '<tr><td><b>' + esc(l.block) + '</b>' + (st && b.trvH && b.trvH < st ? '<div class="small"><b>Trees ' + n(b.trvH, 1) + ' m – close the top nozzles if spraying over the trees; write below which you closed.</b></div>' : '') + '</td><td>' + esc(b.cultivar || '') + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.waterTotal, 0) + '</td><td>' + (planned && maxDays ? dmy(SprayCalc.addDays(planned, maxDays)) + ' <span class="small">(if sprayed ' + dmy(planned) + ')</span>' : '–') + '</td></tr>'; }).join('') + '</table></div>';
   // strength from tree row volume (TRV): one tank strength for all blocks, each block checked against its own need
   var sLo = (L.settings || {}).strLo || 85, sHi = (L.settings || {}).strHi || 115, X = SprayCalc.tankX(ins, L);
   h += '<h3>Strength of the mix – tree row volume (TRV)</h3><p><b>Tank strength ×' + n(X, 2) + '</b> for all the blocks below (dose per 100 L × ' + n(X, 2) + ').</p><div class="tw"><table><tr><th>Block</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha (TRV)</th><th class="n">Sprayer L/ha</th><th class="n">Needs</th><th class="n">Gets</th><th>TRV measured</th></tr>' +
@@ -436,6 +476,7 @@ V.sheet = function (id) {
     '<tr><td>Tanks used: ________</td><td>Driver name: ______________________</td></tr>' +
     (station ? '<tr><td colspan="2">Weather: filled in from the weather station.</td></tr>' : '<tr><td>Wind (km/h): ________ Temperature (°C): ________</td><td>Rain / other: ______________</td></tr>') +
     '<tr><td colspan="2">Blocks NOT finished (and why): ________________________________________________</td></tr>' +
+    (V.shortBlocks(ins).length ? '<tr><td colspan="2">Top nozzles closed (' + esc(V.shortBlocks(ins).join(', ')) + ' – which positions, which blocks): ______________________________</td></tr>' : '') +
     '<tr><td colspan="2">Problems (spills, blocked nozzles, drift): ______________________________________</td></tr>' +
     '<tr><td colspan="2" style="padding-top:22px">Driver signature: ______________________ &nbsp; Foreman signature: ______________________</td></tr></table>';
   if (o.Status === 'Done') h += '<h3>Accepted</h3><p>Sprayed ' + dmy(o['Sprayed date']) + ' ' + esc(o['Start time'] || '') + '–' + esc(o['End time'] || '') + ' by ' + esc(person(o['Operator'])) + '. Wind ' + esc(o['Wind (km/h)'] || '–') + ' km/h, ' + esc(o['Temp (°C)'] || '–') + ' °C. Accepted by ' + esc(person(o['Accepted by'])) + ' ' + esc(o['Accepted at'] || '') + (o['Signed sheet (Drive link)'] ? ' · <a href="' + esc(o['Signed sheet (Drive link)']) + '" target="_blank">signed sheet</a>' : '') + '</p>';
@@ -464,6 +505,7 @@ V.accept = function () {
     (is.map(function (o) { return '<div class="it" onclick="App.show(\'acc\',\'' + esc(o['Instruction ID']) + '\')"><b>' + esc(o['Instruction no.']) + '</b> · planned ' + dmy(o['Planned date']) + '<div class="small">' + esc(o.blocks.map(function (b) { return b.block; }).join(', ')) + '</div></div>'; }).join('') || '<div class="empty">No issued instructions waiting.</div>') + '</div></div>';
 };
 var A = null;
+V.shortBlocks = function (ins) { var st = (App.L.settings || {}).shortTree, B = {}; if (!st) return []; App.L.blocks.forEach(function (b) { B[b.code] = b; }); return (ins.blocks || []).map(function (b) { return b.block; }).filter(function (c) { return B[c] && B[c].trvH && B[c].trvH < st; }); };
 V.acc = function (id) {
   var o = App.instr(id); if (!o) return;
   A = { id: id, date: o['Planned date'] || today(), start: '', end: '', tanks: '', operator: o['Operator'] || '', wind: '', temp: '', rain: '', weatherNotes: '', blocks: o.blocks.map(function (b) { return { block: b.block, done: 'Yes', haDone: '' }; }), photo: null };
@@ -476,6 +518,7 @@ V.accForm = function (o) {
     '<div class="row"><div><label>Tanks used</label><input type="number" inputmode="decimal" step="any" value="' + esc(A.tanks) + '" onchange="A.tanks=this.value"></div><div><label>Operator (driver)</label><select onchange="A.operator=this.value"><option value="">Pick…</option>' + V.operators(A.date || today(), A.operator).map(function (p) { return '<option value="' + esc(p.code) + '"' + (A.operator === p.code ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>' +
     (station ? '<p class="small">Wind, temperature and rain come from the weather station.</p>' : '<div class="row"><div><label>Wind (km/h)</label><input type="number" inputmode="decimal" value="' + esc(A.wind) + '" onchange="A.wind=this.value"></div><div><label>Temperature (°C)</label><input type="number" inputmode="decimal" value="' + esc(A.temp) + '" onchange="A.temp=this.value"></div><div><label>Rain (mm)</label><input type="number" inputmode="decimal" value="' + esc(A.rain) + '" onchange="A.rain=this.value"></div></div>') +
     '<label>Weather / other notes</label><input value="' + esc(A.weatherNotes) + '" onchange="A.weatherNotes=this.value">' +
+    (V.shortBlocks(o).length ? '<label>Top nozzles closed – as the driver wrote (' + esc(V.shortBlocks(o).join(', ')) + ')</label><input value="' + esc(A.closed || '') + '" placeholder="e.g. position 1 both sides on G6" onchange="A.closed=this.value">' : '') +
     '<h3>Blocks</h3>' + A.blocks.map(function (b, i) { return '<div class="row" style="align-items:end"><div><b>' + esc(b.block) + '</b></div><div><select onchange="A.blocks[' + i + '].done=this.value;V.accForm()">' + ['Yes', 'Partial', 'No'].map(function (x) { return '<option' + (b.done === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' + (b.done === 'Partial' ? '<div><input type="number" step="any" placeholder="ha done" value="' + esc(b.haDone) + '" onchange="A.blocks[' + i + '].haDone=this.value"></div>' : '<div></div>') + '</div>'; }).join('') +
     '<h3>Photo of the signed sheet</h3><input type="file" accept="image/*" capture="environment" onchange="V.photo(this,function(p){A.photo=p;$(\'phok\').textContent=\'Photo ready (\'+Math.round(p.b64.length*0.75/1024)+\' KB)\'})"><p class="small" id="phok">' + (A.photo ? 'Photo ready' : 'No photo yet') + '</p>' +
     '<div class="bar"><button class="btn pri" onclick="V.accSend()">Accept</button><button class="btn" onclick="App.show(\'accept\')">Back</button></div></div>';
@@ -531,21 +574,180 @@ V.stock = function () {
   var D = App.D || { stock: [] }, P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
   var rows = (D.stock || []).filter(function (s) { return P[s.code]; }).sort(function (a, b) { return (b.need - b.onHand) - (a.need - a.onHand); });
   var h = '<div class="card"><h2>Chemical stock</h2><p class="small">On hand = last count + bought since (Purchases) − used since (accepted sprays). Need = drafts and issued instructions in the next 14 days.</p>' + V.stockTable(rows) + '</div>';
-  if (App.can('count')) h += '<div class="bar"><button class="btn pri" onclick="V.countForm()">Enter a stock count</button></div>';
+  if (App.can('count')) h += '<div class="bar"><button class="btn pri" onclick="V.countForm()">' + (Store.get('count', null) ? 'Carry on with the stock count' : 'Start a stock count') + '</button></div>';
+  var lc = Store.get('lastCount', null), bad = lc && lc.diffs ? lc.diffs.filter(function (d) { return Math.abs(d.diff) >= 0.001; }) : [];
+  if (lc && App.can('countmode')) h += '<div class="card"><h2>Last count ' + esc(lc.id) + ' (' + esc(lc.mode || '') + ')</h2>' + (bad.length ? '<div class="tw"><table><tr><th>Product</th><th class="n">Counted</th><th class="n">Book</th><th class="n">Diff</th></tr>' + bad.map(function (d) { return '<tr><td>' + esc(d.name) + '</td><td class="n">' + n(d.counted) + ' ' + esc(d.unit) + '</td><td class="n">' + n(d.book) + '</td><td class="n" style="color:#c62828;font-weight:600">' + (d.diff > 0 ? '+' : '') + n(d.diff) + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">Everything matched the book.</div>') + '</div>';
   $('main').innerHTML = h;
 };
+/* ---- label pictures (kept on the phone in IndexedDB; downloaded only when the sheet has a newer one) ---- */
+var Labels = {
+  mem: {},
+  db: function () {
+    if (Labels._db) return Labels._db;
+    return Labels._db = new Promise(function (ok, no) {
+      try { var r = indexedDB.open('sp_labels', 1); r.onupgradeneeded = function () { r.result.createObjectStore('l'); }; r.onsuccess = function () { ok(r.result); }; r.onerror = function () { no(r.error); }; } catch (e) { no(e); }
+    });
+  },
+  load: function () {
+    return Labels.db().then(function (db) { return new Promise(function (ok) {
+      var o = {}, cur = db.transaction('l').objectStore('l').openCursor();
+      cur.onsuccess = function () { var c = cur.result; if (c) { o[c.key] = c.value; c.continue(); } else { Labels.mem = o; ok(o); } };
+      cur.onerror = function () { ok(Labels.mem); };
+    }); }).catch(function () { return Labels.mem; });
+  },
+  put: function (code, v) { Labels.mem[code] = v; return Labels.db().then(function (db) { db.transaction('l', 'readwrite').objectStore('l').put(v, code); }).catch(function () {}); },
+  src: function (code) { var v = Labels.mem[code]; return v && v.b64 ? 'data:image/jpeg;base64,' + v.b64 : ''; },
+  sync: function () {
+    var idx = (App.L || {}).labelIdx || {};
+    return Labels.load().then(function () {
+      var want = Object.keys(idx).filter(function (c) { var v = Labels.mem[c]; return !v || (v.at !== idx[c] && v.at !== 'local'); });
+      var step = function () {
+        if (!want.length) return Promise.resolve();
+        return Store.call('labelimgs', { codes: want.splice(0, 20) }).then(function (r) { Object.keys(r.imgs || {}).forEach(function (c) { Labels.put(c, r.imgs[c]); }); return step(); });
+      };
+      return step();
+    }).catch(function () {});
+  },
+  /* picture → small JPEG for the app (fits a sheet cell) + bigger one for Drive */
+  shrink: function (f, max, q) {
+    return new Promise(function (ok) {
+      var img = new Image(), url = URL.createObjectURL(f);
+      img.onload = function () {
+        var s = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+        c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        var b = c.toDataURL('image/jpeg', q).split(',')[1], qq = q;
+        while (b.length > 45000 && qq > 0.2) { qq -= 0.1; b = c.toDataURL('image/jpeg', qq).split(',')[1]; }
+        URL.revokeObjectURL(url); ok(b);
+      };
+      img.src = url;
+    });
+  }
+};
+
+/* ---- stock count: search → label picture → count per chemical room. Spot check shows the book quantity; Full count is blind. ---- */
+V.countRooms = function () { return (App.L.stores || []).filter(function (s) { return /chem/i.test(s.type); }); };
+V.countProds = function () { return App.L.prods.filter(function (p) { return !/fertil|foliar/i.test(p.type || ''); }).sort(function (a, b) { return a.name < b.name ? -1 : 1; }); };
 V.countForm = function () {
-  var L = App.L, st = L.stores.filter(function (s) { return /chem/i.test(s.type); });
-  var chem = L.prods.filter(function (p) { return !/fertil|foliar/i.test(p.type || ''); }).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
-  $('main').innerHTML = '<div class="card"><h2>Stock count</h2><div class="row"><div><label>Store</label><select id="cs">' + st.map(function (s) { return '<option value="' + esc(s.code) + '">' + esc(s.name) + '</option>'; }).join('') + '</select></div><div><label>Date</label><input id="cd" type="date" value="' + today() + '"></div></div>' +
-    '<p class="small">Type only the products you counted. Leave the rest empty.</p><table>' + chem.map(function (p) { return '<tr><td>' + esc(p.name) + '</td><td style="width:120px"><input class="cq" data-c="' + esc(p.code) + '" type="number" inputmode="decimal" step="any"></td><td class="small">' + esc(p.unit) + '</td></tr>'; }).join('') + '</table>' +
-    '<div class="bar"><button class="btn pri" onclick="V.countSend()">Save count</button><button class="btn" onclick="App.show(\'stock\')">Back</button></div></div>';
+  var C = Store.get('count', null), mgr = App.can('countmode');
+  var h = '<div class="card"><h2>Stock count</h2>';
+  if (C) h += '<div class="w info">A ' + esc(C.mode.toLowerCase()) + ' started ' + esc(C.started) + ' is open – ' + Object.keys(C.lines).length + ' products counted.</div><div class="bar"><button class="btn pri" onclick="App.show(\'count\')">Carry on</button><button class="btn" onclick="if(confirm(\'Throw this count away?\')){Store.set(\'count\',null);V.countForm()}">Throw it away</button></div></div>';
+  else {
+    h += '<label>Date</label><input id="cd" type="date" value="' + today() + '">';
+    if (mgr) h += '<label>What kind of count?</label>' +
+      '<label style="display:flex;gap:8px;align-items:flex-start;color:inherit;font-size:15px"><input type="radio" name="cm" value="Spot check" style="width:auto;margin-top:3px"> <span><b>Spot check</b> – a few products; the counter sees the book quantity and confirms it or types what is there.</span></label>' +
+      '<label style="display:flex;gap:8px;align-items:flex-start;color:inherit;font-size:15px"><input type="radio" name="cm" value="Full count" checked style="width:auto;margin-top:3px"> <span><b>Full count (blind)</b> – every chemical; the counter does not see the book quantity. Differences show only to Owner / Office after saving.</span></label>';
+    else h += '<p class="small">Full count (blind): count what is on the shelf. You will not see the book quantity.</p>';
+    h += '<div class="bar"><button class="btn pri" onclick="V.countStart()">Start</button><button class="btn" onclick="App.show(\'stock\')">Back</button></div></div>';
+  }
+  $('main').innerHTML = h;
+};
+V.countStart = function () {
+  var m = document.querySelector('input[name=cm]:checked');
+  Store.set('count', { date: $('cd').value || today(), mode: m ? m.value : 'Full count', started: new Date().toLocaleString('en-GB', { dateStyle: 'short', timeStyle: 'short' }), lines: {} });
+  App.show('count');
+};
+V.countRun = function () {
+  var C = Store.get('count', null); if (!C) return V.countForm();
+  var all = V.countProds(), left = all.filter(function (p) { return !C.lines[p.code]; });
+  $('main').innerHTML = '<div class="card"><h2>' + esc(C.mode) + ' · ' + dmy(C.date) + '</h2>' +
+    '<p class="small">' + Object.keys(C.lines).length + ' counted' + (C.mode === 'Full count' ? ' · ' + left.length + ' still to count' : '') + '</p>' +
+    '<label>Type the name on the container (or the active)</label><input id="csq" placeholder="e.g. Delegate or spinetoram" oninput="V.countFind(this.value)" autocomplete="off">' +
+    '<div id="csr" class="list"></div>' +
+    '<div class="bar"><button class="btn pri" onclick="V.countEnd()">Finish and save</button><button class="btn" onclick="App.show(\'stock\')">Later</button></div></div>' +
+    (C.mode === 'Full count' && left.length ? '<div class="card"><h2>Not counted yet</h2><div class="list">' + left.map(V.countRow).join('') + '</div></div>' : '');
+  Labels.load().then(function () { if (App.view === 'count') { V.countFind($('csq').value); [].forEach.call(document.querySelectorAll('img[data-lb]'), function (i) { var s = Labels.src(i.dataset.lb); if (s) { i.src = s; i.style.visibility = 'visible'; } }); } });
+  setTimeout(function () { var q = $('csq'); if (q) q.focus(); }, 50);
+};
+V.countRow = function (p) {
+  var C = Store.get('count', {}) || {}, done = C.lines && C.lines[p.code], s = Labels.src(p.code);
+  return '<div class="it" style="display:flex;gap:10px;align-items:center" onclick="App.show(\'countItem\',\'' + esc(p.code) + '\')">' +
+    '<img data-lb="' + esc(p.code) + '" src="' + s + '" style="width:48px;height:48px;object-fit:cover;border-radius:6px;background:#eee;visibility:' + (s ? 'visible' : 'hidden') + '">' +
+    '<div><b>' + esc(p.name) + '</b>' + (done ? ' <span class="pill Done">counted</span>' : '') + '<div class="small">' + esc(p.ai || '') + (p.pack ? ' · ' + n(p.pack) + ' ' + esc(p.unit) + ' pack' : '') + '</div></div></div>';
+};
+V.countFind = function (q) {
+  var el = $('csr'); if (!el) return;
+  q = String(q || '').toLowerCase().trim();
+  if (q.length < 2) { el.innerHTML = ''; return; }
+  var hits = V.countProds().filter(function (p) { return (p.name + ' ' + (p.ai || '') + ' ' + p.code).toLowerCase().indexOf(q) >= 0; }).slice(0, 12);
+  el.innerHTML = hits.length ? hits.map(V.countRow).join('') : '<div class="empty">Nothing found. Try part of the name.</div>';
+};
+V.countItem = function (code) {
+  var C = Store.get('count', null); if (!C) return V.countForm();
+  var p = App.L.prods.filter(function (x) { return x.code === code; })[0]; if (!p) return App.show('count');
+  var rooms = V.countRooms(), prev = C.lines[code], spot = C.mode === 'Spot check' && App.can('countmode');
+  var st = ((App.D || {}).stock || []).filter(function (s) { return s.code === code; })[0] || { onHand: 0, rooms: {} };
+  var rk = Object.keys(st.rooms || {}).filter(function (k) { return st.rooms[k]; });
+  var img = Labels.src(code);
+  var h = '<div class="card"><h2>' + esc(p.name) + '</h2>' +
+    (img ? '<img src="' + img + '" style="width:100%;max-height:340px;object-fit:contain;border-radius:8px;background:#f4f4f4">' +
+      '<label style="text-align:right">📷 Wrong or old picture? <input type="file" accept="image/*" capture="environment" style="width:auto" onchange="V.countPhoto(this,\'' + esc(code) + '\')"></label>'
+      : '<div class="w warn">No label picture yet. Take one of the front of the container – next time everyone sees it here.</div><input type="file" accept="image/*" capture="environment" onchange="V.countPhoto(this,\'' + esc(code) + '\')">') +
+    '<p class="small">' + esc(p.ai || '') + (p.reg ? ' · Reg. no. ' + esc(p.reg) : '') + (p.form ? ' · ' + esc(p.form) : '') + (p.pack ? ' · pack ' + n(p.pack) + ' ' + esc(p.unit) : '') + '</p>';
+  if (spot) {
+    h += '<div class="w info" style="font-size:17px">Book stock (all chemical rooms): <b>' + n(st.onHand) + ' ' + esc(p.unit) + '</b>' + (rk.length ? '<div class="small">last count: ' + rk.map(function (k) { return esc(k) + ' ' + n(st.rooms[k]); }).join(' · ') + '</div>' : '') + '</div>';
+    if (rk.length <= 1) h += '<div class="bar"><button class="btn pri" onclick="V.countMatch(\'' + esc(code) + '\',\'' + esc(rk[0] || (rooms[0] || {}).code || '') + '\',' + Number(st.onHand || 0) + ')">✓ Matches the book</button></div><p class="small">Or type what you counted:</p>';
+  }
+  h += rooms.map(function (r) {
+    var v = prev && prev.rooms[r.code] != null ? prev.rooms[r.code] : '';
+    return '<h3>' + esc(r.name) + '</h3>' + (p.pack ? '<div class="row"><div><label>Full ' + n(p.pack) + ' ' + esc(p.unit) + ' containers</label><input class="cfp" data-r="' + esc(r.code) + '" type="number" inputmode="numeric" step="1" oninput="V.countSum(\'' + esc(code) + '\')"></div><div><label>Plus open / loose (' + esc(p.unit) + ')</label><input class="cfl" data-r="' + esc(r.code) + '" type="number" inputmode="decimal" step="any" oninput="V.countSum(\'' + esc(code) + '\')"></div></div>' : '') +
+      '<label>Total in ' + esc(r.name) + ' (' + esc(p.unit) + ') – empty = none</label><input class="cft" data-r="' + esc(r.code) + '" type="number" inputmode="decimal" step="any" value="' + esc(v) + '" oninput="V.countSum(\'' + esc(code) + '\',1)">';
+  }).join('') +
+    '<div id="cfs" class="small" style="margin-top:8px"></div>' +
+    '<div class="bar"><button class="btn pri" onclick="V.countSave(\'' + esc(code) + '\')">Save – next product</button><button class="btn" onclick="App.show(\'count\')">Back</button></div></div>';
+  $('main').innerHTML = h; V.countSum(code, 1);
+};
+V.countSum = function (code, typed) {
+  var p = App.L.prods.filter(function (x) { return x.code === code; })[0] || {}, tot = 0, any = false;
+  [].forEach.call(document.querySelectorAll('.cft'), function (t) {
+    var r = t.dataset.r, fp = document.querySelector('.cfp[data-r="' + r + '"]'), fl = document.querySelector('.cfl[data-r="' + r + '"]');
+    if (!typed && fp && (fp.value !== '' || fl.value !== '')) t.value = Math.round(((Number(fp.value) || 0) * (p.pack || 0) + (Number(fl.value) || 0)) * 1000) / 1000;
+    if (t.value !== '') { any = true; tot += Number(t.value) || 0; }
+  });
+  var C = Store.get('count', {}), spot = C.mode === 'Spot check' && App.can('countmode'), el = $('cfs'); if (!el) return;
+  var st = ((App.D || {}).stock || []).filter(function (s) { return s.code === code; })[0] || { onHand: 0 }, d = Math.round((tot - (st.onHand || 0)) * 1000) / 1000;
+  el.innerHTML = any ? 'Total counted: <b>' + n(tot) + ' ' + esc(p.unit) + '</b>' + (spot ? (Math.abs(d) < 0.001 ? ' <span style="color:#2e7d32">✓ same as the book</span>' : ' <b style="color:#c62828">' + (d > 0 ? '+' : '') + n(d) + ' ' + esc(p.unit) + ' vs the book</b>') : '') : '';
+};
+V.countSave = function (code) {
+  var C = Store.get('count', null), rooms = {}, any = false;
+  [].forEach.call(document.querySelectorAll('.cft'), function (t) { if (t.value !== '') { any = true; rooms[t.dataset.r] = Number(t.value); } else rooms[t.dataset.r] = 0; });
+  if (!any && !confirm('Nothing typed – save this product as NONE in every room?')) return;
+  C.lines[code] = { rooms: rooms }; Store.set('count', C); toast('Saved on the phone.'); App.show('count');
+};
+V.countMatch = function (code, room, qty) {
+  var C = Store.get('count', null), rooms = {}; V.countRooms().forEach(function (r) { rooms[r.code] = r.code === room ? qty : 0; });
+  C.lines[code] = { rooms: rooms, matched: true }; Store.set('count', C); toast('Confirmed.'); App.show('count');
+};
+V.countPhoto = function (input, code) {
+  var f = input.files && input.files[0]; if (!f) return;
+  var p = App.L.prods.filter(function (x) { return x.code === code; })[0] || {};
+  Promise.all([Labels.shrink(f, 420, 0.6), Labels.shrink(f, 1400, 0.72)]).then(function (b) {
+    Labels.put(code, { at: 'local', b64: b[0] });
+    Store.queue('label', { lb: { code: code, name: p.name, thumb: b[0], photo: { name: 'label.jpg', mime: 'image/jpeg', b64: b[1] } } }, 'Label picture ' + (p.name || code));
+    toast('Label picture saved – everyone will see it after the next sync.'); App.sync(); V.countItem(code);
+  });
+};
+V.countEnd = function () {
+  var C = Store.get('count', null); if (!C) return V.countForm();
+  var codes = Object.keys(C.lines), P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
+  if (!codes.length) return toast('Count at least one product.');
+  var mgr = App.can('countmode'), S = {}; ((App.D || {}).stock || []).forEach(function (s) { S[s.code] = s; });
+  var left = C.mode === 'Full count' ? V.countProds().filter(function (p) { return !C.lines[p.code]; }) : [];
+  var h = '<div class="card"><h2>Save the ' + esc(C.mode.toLowerCase()) + '?</h2><p>' + codes.length + ' products counted on ' + dmy(C.date) + '.</p>';
+  if (left.length) h += '<div class="w warn">' + left.length + ' products not counted – they keep their old count: ' + left.slice(0, 15).map(function (p) { return esc(p.name); }).join(', ') + (left.length > 15 ? ' …' : '') + '</div>';
+  if (mgr) {
+    var rows = codes.map(function (c) { var t = 0, r = C.lines[c].rooms; for (var k in r) t += Number(r[k]) || 0; var b = (S[c] || {}).onHand || 0; return { p: P[c] || { name: c, unit: '' }, t: t, b: b, d: Math.round((t - b) * 1000) / 1000 }; })
+      .sort(function (a, b) { return Math.abs(b.d) - Math.abs(a.d); });
+    h += '<h3>Counted vs book (book as on this phone)</h3><div class="tw"><table><tr><th>Product</th><th class="n">Counted</th><th class="n">Book</th><th class="n">Diff</th></tr>' + rows.map(function (x) {
+      return '<tr><td>' + esc(x.p.name) + '</td><td class="n">' + n(x.t) + ' ' + esc(x.p.unit) + '</td><td class="n">' + n(x.b) + '</td><td class="n"' + (Math.abs(x.d) >= 0.001 ? ' style="color:#c62828;font-weight:600"' : '') + '>' + (x.d > 0 ? '+' : '') + n(x.d) + '</td></tr>'; }).join('') + '</table></div>';
+  }
+  h += '<div class="bar"><button class="btn pri" onclick="V.countSend()">Save count</button><button class="btn" onclick="App.show(\'count\')">Back – count more</button></div></div>';
+  $('main').innerHTML = h;
 };
 V.countSend = function () {
-  var P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
-  var lines = [].map.call(document.querySelectorAll('.cq'), function (i) { return { code: i.dataset.c, qty: i.value }; }).filter(function (l) { return l.qty !== ''; }).map(function (l) { var p = P[l.code]; return { code: l.code, name: p.name, unit: p.unit, qty: l.qty }; });
-  if (!lines.length) return toast('Type at least one count.');
-  Store.queue('count', { count: { store: $('cs').value, date: $('cd').value, lines: lines } }, 'Stock count'); toast('Saved – sending…'); App.sync(); App.show('stock');
+  var C = Store.get('count', null), P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
+  var lines = Object.keys(C.lines).map(function (c) { var p = P[c] || { name: c, unit: '' }; return { code: c, name: p.name, unit: p.unit, rooms: C.lines[c].rooms, notes: C.lines[c].matched ? 'Confirmed = book' : '' }; });
+  Store.queue('count', { count: { date: C.date, mode: C.mode, lines: lines } }, C.mode + ' ' + dmy(C.date)); Store.set('count', null);
+  toast('Saved – sending…'); App.sync(); App.show('stock');
 };
 
 /* ---- quotes ---- */
@@ -594,6 +796,49 @@ V.mkTick = function (code, k, kind, on) {
 };
 
 /* ---- costs (Owner / Office): per spray, per block, per product, per month. Figures come from the sheet's Instr Calc (invoice price on or before the spray date, else the quote). ---- */
+/* ---- prices paid register (Owner / Office): every invoice line from Purchases, against the quote valid on that date ---- */
+V.paid = function () {
+  var F = V._pf = V._pf || { q: '', sup: '', open: {} };
+  var go = function (d) {
+    var Q = {}; (d.quotes || []).forEach(function (q) { (Q[q.code] = Q[q.code] || []).push(q); });
+    var quoteOn = function (code, day, sup) {
+      var a = (Q[code] || []).filter(function (q) { return (!q.from || q.from <= day) && (!q.to || q.to >= day); });
+      var s = a.filter(function (q) { return q.sup === sup; }); a = s.length ? s : a;
+      return a.sort(function (x, y) { return (y.from || '').localeCompare(x.from || ''); })[0] || null;
+    };
+    var sups = {}, last = '', G = {};
+    (d.lines || []).forEach(function (l) {
+      if (l.sup) sups[l.sup] = 1; if (l.d > last) last = l.d;
+      var k = l.code || ('? ' + l.name), g = G[k] = G[k] || { code: l.code, name: l.name, unit: l.unit, lines: [], amt: 0 };
+      g.lines.push(l); g.amt += l.amt || 0;
+    });
+    var q = F.q.toLowerCase().trim();
+    var gs = Object.keys(G).map(function (k) { var g = G[k]; g.lines.sort(function (a, b) { return (b.d || '').localeCompare(a.d || ''); }); return g; })
+      .filter(function (g) { return (!q || (g.name + ' ' + (g.code || '')).toLowerCase().indexOf(q) >= 0) && (!F.sup || g.lines.some(function (l) { return l.sup === F.sup; })); })
+      .sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+    var pct = function (a, b) { return a != null && b ? (a - b) / b * 100 : null; };
+    var col = function (p) { return p == null ? '' : Math.abs(p) > 3 ? ' style="color:#c62828;font-weight:600"' : ''; };
+    var h = '<div class="card"><h2>Prices paid</h2><p class="small">Every invoice line on Purchases (Viking SA05 report, Kaap Agri purchase history), compared with the quote valid on the invoice date. Newest invoice loaded: <b>' + (last ? dmy(last) : '–') + '</b>. Red = more than 3 % from the quote or the previous price.</p>' +
+      '<div class="row"><div><label>Product</label><input value="' + esc(F.q) + '" placeholder="e.g. Delegate" oninput="V._pf.q=this.value;clearTimeout(V._pt);V._pt=setTimeout(V.paid,300)"></div>' +
+      '<div><label>Supplier</label><select onchange="V._pf.sup=this.value;V.paid()"><option value="">All</option>' + Object.keys(sups).sort().map(function (s) { return '<option' + (F.sup === s ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select></div></div>' +
+      '<div class="bar"><button class="btn" onclick="App.show(\'costs\')">Back to costs</button></div></div>';
+    h += '<div class="card">' + (gs.length ? '<div class="tw"><table><tr><th>Product</th><th class="n">Last paid</th><th class="n">vs before</th><th class="n">Quote now</th><th class="n">Invoices</th></tr>' + gs.map(function (g) {
+      var L = F.sup ? g.lines.filter(function (l) { return l.sup === F.sup; }) : g.lines, a = L[0] || {}, b = L.filter(function (l) { return l.pr !== a.pr || l.d !== a.d; })[0];
+      var qn = g.code ? quoteOn(g.code, today(), a.sup) : null, ch = b ? pct(a.pr, b.pr) : null, k = g.code || g.name, open = F.open[k];
+      var r = '<tr onclick="V._pf.open[\'' + esc(k).replace(/'/g, '') + '\']=!V._pf.open[\'' + esc(k).replace(/'/g, '') + '\'];V.paid()" style="cursor:pointer"><td><b>' + esc(g.name) + '</b><div class="small">' + esc(g.code || 'no product code') + ' · ' + dmy(a.d) + ' ' + esc(a.sup || '') + '</div></td><td class="n">' + R(a.pr) + '<div class="small">per ' + esc(a.unit || g.unit) + '</div></td><td class="n"' + col(ch) + '>' + (ch == null ? '–' : (ch > 0 ? '+' : '') + n(ch, 1) + '%') + '</td><td class="n">' + (qn ? R(qn.pr) : '–') + '</td><td class="n">' + L.length + ' ' + (open ? '▾' : '▸') + '</td></tr>';
+      if (open) r += '<tr><td colspan="5"><table><tr><th>Date</th><th>Supplier / invoice</th><th class="n">Qty</th><th class="n">R/unit</th><th class="n">Quote then</th><th class="n">Diff</th></tr>' + L.map(function (l) {
+        var qt = g.code ? quoteOn(g.code, l.d, l.sup) : null, p = qt ? pct(l.pr, qt.pr) : null;
+        return '<tr><td>' + dmy(l.d) + '</td><td>' + esc(l.sup) + '<div class="small">' + esc(l.inv) + (l.pack ? ' · ' + esc(l.pack) : '') + '</div></td><td class="n">' + n(l.q, 3) + ' ' + esc(l.unit) + '</td><td class="n">' + R(l.pr) + '<div class="small">' + R(l.amt) + '</div></td><td class="n">' + (qt ? R(qt.pr) + '<div class="small">' + esc(qt.type + (qt.ref ? ' ' + qt.ref : '')) + '</div>' : '–') + '</td><td class="n"' + col(p) + '>' + (p == null ? '–' : (p > 0 ? '+' : '') + n(p, 1) + '%') + '</td></tr>';
+      }).join('') + '</table></td></tr>';
+      return r;
+    }).join('') + '</table></div>' : '<div class="empty">No invoices found.</div>') + '</div>';
+    $('main').innerHTML = h;
+  };
+  if (V._paid && Date.now() - V._paid.t < 300000) return go(V._paid.d);
+  $('main').innerHTML = '<div class="card">Loading prices paid…</div>';
+  Store.call('paid', {}).then(function (d) { V._paid = { t: Date.now(), d: d }; Store.set('paid', V._paid); go(d); })
+    .catch(function (e) { var c = Store.get('paid', null); if (c) { toast('No signal – showing prices from ' + new Date(c.t).toLocaleString('en-GB')); go(c.d); } else $('main').innerHTML = '<div class="card"><div class="w stop">' + esc(e.message) + '</div></div>'; });
+};
 V.costs = function () {
   var F = V._cf = V._cf || { st: 'Done', m: '' };
   $('main').innerHTML = '<div class="card">Loading costs…</div>';
@@ -614,7 +859,7 @@ V.costs = function () {
     var tot = sum(sprays, 'c'), ha = sum(sprays, 'ha'), BH = {}; App.L.blocks.forEach(function (b) { BH[b.code] = b.ha; });
     var h = '<div class="card noprint"><h2>Spray costs</h2><div class="row"><div><label>Show</label><select onchange="V._cf.st=this.value;V.costs()">' + [['Done', 'Sprayed (accepted)'], ['Planned', 'Planned (draft + issued)'], ['All', 'All']].map(function (o) { return '<option value="' + o[0] + '"' + (F.st === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
       '<div><label>Month</label><select onchange="V._cf.m=this.value;V.costs()"><option value="">Whole season</option>' + Object.keys(months).sort().map(function (m) { return '<option value="' + m + '"' + (F.m === m ? ' selected' : '') + '>' + m.slice(5) + '/' + m.slice(0, 4) + '</option>'; }).join('') + '</select></div></div>' +
-      '<p class="small">Price per line = latest invoice on or before the spray date (Purchases), else the quote valid then (Prices). From the spreadsheet\'s Instr Calc, so it matches the hub.</p></div>';
+      '<p class="small">Price per line = latest invoice on or before the spray date (Purchases), else the quote valid then (Prices). From the spreadsheet\'s Instr Calc, so it matches the hub.</p><div class="bar"><button class="btn" onclick="App.show(\'paid\')">Prices paid – every invoice</button></div></div>';
     h += '<div class="card"><h2>Summary</h2><table>' +
       '<tr><th>Sprays</th><td class="n">' + sprays.length + '</td></tr><tr><th>Hectares sprayed (sum of each spray)</th><td class="n">' + n(ha, 2) + '</td></tr>' +
       '<tr><th>Total cost</th><td class="n"><b>' + R(tot) + '</b></td></tr><tr><th>Average per ha per spray</th><td class="n">' + (ha ? R(tot / ha) : '–') + '</td></tr></table>' +
@@ -687,8 +932,122 @@ V.patternRow = function (cal, row) {
   var t = p === 'Every nth row' ? 'Spray every ' + (k === 2 ? '2nd' : k === 3 ? '3rd' : k + 'th') + ' row only' : p === 'Full cover (boom)' ? 'Full cover – boom ' + n(cal.swath) + ' m wide' : p === 'Wetted strip' ? 'Wetted strip ' + n(cal.swath) + ' m' + (k > 1 ? ', every ' + k + ' rows' : '') : p;
   return row('<b>Spray pattern</b>', '<b>' + esc(t) + '</b>');
 };
+/* ---- delivery calibration: target L/ha (or each block's TRV ÷ strength) → nozzles + whole bar per block.
+   Flows: Nozzle Table (L/min per whole bar). Droplet class: Nozzle Droplets. Drift: Nozzle Droplet Tests (% under 100 µm, straight line between tested bars).
+   Limits from Settings (pressure from/to, drift limit, droplet classes, strength ×). Swivel to the 2nd nozzle only as a last resort, fewest positions. ---- */
+var DC = {
+  nz: function () { var c = App.L.nozzleChart || { bars: [], nozzles: [] }; return c.nozzles.filter(function (z) { return z.flow.some(function (f) { return f > 0; }); }); },
+  flow: function (z, b) { var c = App.L.nozzleChart, i = c.bars.indexOf(b); return i < 0 || z.flow[i] == null ? NaN : z.flow[i]; },
+  drop: function (z, b) { var ks = Object.keys(z.drops || {}).map(Number); if (!ks.length) return '–'; var k = ks.sort(function (x, y) { return Math.abs(x - b) - Math.abs(y - b) || x - y; })[0]; return z.drops[k] || '–'; },
+  dt: function (z, b) {
+    var t = (App.L.dropTests || []).filter(function (r) { return r[0].toLowerCase() === z.name.toLowerCase(); }).sort(function (x, y) { return x[1] - y[1]; });
+    if (t.length < 2) return null; var a = t[0], c = t[1]; for (var i = 1; i < t.length - 1; i++) if (b > t[i][1]) { a = t[i]; c = t[i + 1]; }
+    var f = (b - a[1]) / (c[1] - a[1]); return { d50: a[2] + f * (c[2] - a[2]), v: Math.max(0, a[3] + f * (c[3] - a[3])), est: b < t[0][1] || b > t[t.length - 1][1] };
+  },
+  drift: function (list, b) { var fq = 0, fv = 0, fd = 0, miss = 0, est = false; list.forEach(function (z) { var t = DC.dt(z, b), f = DC.flow(z, b); if (!t) { miss++; return; } fq += f; fv += f * t.v; fd += f * t.d50; est = est || t.est; }); return fq ? { v: fv / fq, d50: fd / fq, part: miss > 0, est: est } : { v: null, part: true }; },
+  need: function (list, q) {
+    var bars = App.L.nozzleChart.bars, tot = function (b) { return list.reduce(function (a, z) { return a + DC.flow(z, b); }, 0); };
+    if (q < tot(bars[0])) return '<' + bars[0]; if (q > tot(bars[bars.length - 1])) return '>' + bars[bars.length - 1];
+    for (var i = 0; i < bars.length - 1; i++) { var a = tot(bars[i]), c = tot(bars[i + 1]); if (q >= a && q <= c) return n(bars[i] + (q - a) / (c - a) * (bars[i + 1] - bars[i]), 1); } return '?';
+  },
+  best: function (side, J, S) {
+    var list = side.concat(side), best = null;
+    for (var b = S.plo; b <= S.phi; b++) {
+      if (list.some(function (z) { return isNaN(DC.flow(z, b)); })) continue;
+      var q = list.reduce(function (a, z) { return a + DC.flow(z, b); }, 0), lha = 600 * q / (J.v * J.w), dev = lha / J.tgt - 1, x = J.dil ? J.dil / lha : 0;
+      var ds = list.map(function (z) { return DC.drop(z, b); }).filter(function (d, i, a) { return a.indexOf(d) === i; }), dr = DC.drift(list, b);
+      var dOk = ds.every(function (d) { return d === '–' || S.drops.indexOf(d) >= 0; }) && !(S.drift > 0 && dr.v != null && dr.v > S.drift + 1e-9);
+      var onT = J.dil ? (x >= S.xlo - 1e-9 && x <= S.xhi + 1e-9) : Math.abs(dev) * 100 <= S.tol + 1e-9, c = { b: b, q: q, lha: lha, dev: dev, x: x, ds: ds, dr: dr, dOk: dOk, onT: onT, ok: onT && dOk };
+      if (!best || (c.ok && !best.ok) || (c.ok === best.ok && Math.abs(dev) < Math.abs(best.dev))) best = c;
+    }
+    return best || { b: '–', q: 0, lha: 0, dev: 9, x: 0, ds: [], dr: {}, dOk: false, onT: false, ok: false };
+  },
+  jobs: function (S) {
+    var L = App.L, mn = L.settings.minDil || 1500, J = [];
+    L.blocks.forEach(function (b) {
+      if (!(b.row > 0) || !(b.speed > 0) || !(b.ha > 0)) return;
+      var crop = (L.crops || []).filter(function (c) { return c.code === b.crop; })[0] || {}; if (/vine/i.test(crop.model || '')) return; // vines: own model, not this screen yet
+      if (S.mode === 'trv') { var dil = Math.max(b.dilute || 0, mn); J.push({ blk: b.code, v: b.speed, w: b.row, dil: dil, noTrv: !b.dilute, tgt: dil / S.tx, h: b.trvH }); }
+      else J.push({ blk: b.code, v: b.speed, w: b.row, tgt: S.tgt, h: b.trvH });
+    });
+    return J;
+  },
+  eval: function (main, alt, S) {
+    var n = main.length, cells = [], okN = 0, worst = 0, swN = 0;
+    DC.jobs(S).forEach(function (J) {
+      var r = DC.best(main, J, S), sw = [], used = main;
+      if (!r.ok && S.swivel && alt && alt.some(function (z) { return z; })) {
+        var masks = []; for (var m = 1; m < (1 << n); m++) { var okm = true; for (var k = 0; k < n; k++) if ((m >> k) & 1 && !alt[k]) okm = false; if (okm) masks.push(m); }
+        var pop = function (m) { var c = 0; while (m) { c += m & 1; m >>= 1; } return c; }; masks.sort(function (a, b) { return pop(a) - pop(b); });
+        var found = null, lvl = 0;
+        for (var mi = 0; mi < masks.length; mi++) { var mm = masks[mi]; if (found && pop(mm) > lvl) break; var side = main.map(function (z, k) { return (mm >> k) & 1 ? alt[k] : z; }), t = DC.best(side, J, S); if (t.ok && (!found || Math.abs(t.dev) < Math.abs(found.r.dev))) { found = { r: t, m: mm, side: side }; lvl = pop(mm); } }
+        if (found) { r = found.r; used = found.side; for (var k2 = 0; k2 < n; k2++) if ((found.m >> k2) & 1) sw.push(k2); }
+      }
+      var c = Object.assign({ J: J, sw: sw, used: used, need: DC.need(main.concat(main), J.tgt * J.v * J.w / 600) }, r);
+      if (c.ok) okN++; swN += sw.length; worst = Math.max(worst, Math.abs(c.dev)); cells.push(c);
+    });
+    return { cells: cells, okN: okN, worst: worst, swN: swN };
+  },
+  S: function () {
+    var st = App.L.settings || {}, s = V._dc = V._dc || {};
+    var d = { mode: 'trv', tgt: 500, tol: 3, tx: Math.round(((st.tLo || 3) + (st.tHi || 4)) / 2 * 10) / 10, xlo: st.tLo || 3, xhi: st.tHi || 4, plo: st.plo || 8, phi: st.phi || 12, drift: st.drift || 0,
+      drops: String(st.drops || 'VF, F').split(/\s*,\s*/), nps: 6, top: 1, swivel: true, tab: 'find', mine: null, alt: null };
+    for (var k in d) if (s[k] === undefined) s[k] = d[k];
+    return s;
+  }
+};
+V.deliv = function () {
+  var S = DC.S(), Z = DC.nz(); if (!Z.length) { $('main').innerHTML = V.calMenu('deliv') + '<div class="card">No nozzle table in the lists yet – sync first.</div>'; return; }
+  var inp = function (k, lab, step) { return '<div><label>' + lab + '</label><input type="number" step="' + (step || 1) + '" value="' + esc(S[k]) + '" onchange="V._dc.' + k + '=Number(this.value);V.deliv()"></div>'; };
+  var h = V.calMenu('deliv') + '<div class="card"><h2>Delivery calibration</h2><p class="small">Mistblowers, every row. Works out which nozzles and which whole bar give each block the water it needs, at the block\'s own speed and row width. Flows are the catalogue (new nozzles) – confirm with a catch test at each pressure. Pressure range, drift limit, droplet classes and strength come from Settings; change them here to try other options.</p>' +
+    '<div class="row"><div><label>Target</label><select onchange="V._dc.mode=this.value;V.deliv()"><option value="trv"' + (S.mode === 'trv' ? ' selected' : '') + '>Each block\'s TRV ÷ strength ×</option><option value="fixed"' + (S.mode === 'fixed' ? ' selected' : '') + '>Fixed L/ha</option></select></div>' +
+    (S.mode === 'trv' ? inp('tx', 'Aim for ×', 0.1) + inp('xlo', 'Allowed × from', 0.1) + inp('xhi', 'Allowed × to', 0.1) : inp('tgt', 'Target L/ha', 10) + inp('tol', 'Allowed ±%', 1)) + '</div>' +
+    '<div class="row">' + inp('plo', 'Pressure from (bar)') + inp('phi', 'Pressure to (bar)') + inp('drift', 'Drift limit % under 100 µm (0 = none)') + '</div>' +
+    '<div class="row">' + inp('nps', 'Open nozzles per side') + inp('top', 'Top nozzles per side') + '<div><label>Droplet classes allowed</label><input value="' + esc(S.drops.join(', ')) + '" onchange="V._dc.drops=this.value.toUpperCase().split(/\\s*,\\s*/);V.deliv()"></div></div>' +
+    '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"' + (S.swivel ? ' checked' : '') + ' onchange="V._dc.swivel=this.checked;V.deliv()"> Allow swivel to the 2nd nozzle (last resort, fewest positions)</label>' +
+    '<div class="bar"><button class="btn' + (S.tab === 'find' ? ' pri' : '') + '" onclick="V._dc.tab=\'find\';V.deliv()">Find nozzle sets</button><button class="btn' + (S.tab === 'mine' ? ' pri' : '') + '" onclick="V._dc.tab=\'mine\';V.deliv()">My nozzles</button><button class="btn" onclick="print()">🖨 Print</button></div></div>';
+  $('main').innerHTML = h + '<div id="dcout" class="card">Working it out…</div>';
+  setTimeout(function () { $('dcout').outerHTML = S.tab === 'find' ? V.delivFind(S, Z) : V.delivMine(S, Z); }, 30);
+};
+V.delivGrid = function (r, S) {
+  var tall = (App.L.settings || {}).shortTree;
+  return '<div class="tw"><table><tr><th>Block</th><th class="n">Row · km/h</th><th class="n">Bar</th><th class="n">L/ha</th><th class="n">' + (S.mode === 'trv' ? 'Strength' : 'Off') + '</th><th>Droplets · drift</th></tr>' + r.cells.slice().sort(function (a, b) { return a.J.blk < b.J.blk ? -1 : 1; }).map(function (c) {
+    var why = []; if (!c.onT) why.push((S.mode === 'trv' ? (c.x < S.xlo ? 'too weak' : 'too strong') : 'off target') + ' – needs ' + c.need + ' bar'); if (!c.dOk) why.push(S.drift > 0 && c.dr.v > S.drift ? 'drift ' + n(c.dr.v, 0) + '% over ' + S.drift + '%' : c.ds.join('/') + ' not allowed');
+    if (c.sw.length) why.push('swivel position ' + c.sw.map(function (k) { return k + 1; }).join(', ') + ' each side → ' + c.sw.map(function (k) { return c.used[k].colour || c.used[k].name; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join('/'));
+    if (tall && c.J.h && c.J.h < tall) why.push('trees ' + n(c.J.h, 1) + ' m – close the top nozzles if spraying over the trees');
+    var col = c.ok ? (c.sw.length ? '#fff4d6' : '#e6f4ec') : '#fbe9e7';
+    return '<tr style="background:' + col + '"><td><b>' + esc(c.J.blk) + '</b>' + (c.J.noTrv ? '<div class="small">no TRV – minimum used</div>' : '') + (why.length ? '<div class="small" style="color:#8a1c14">' + esc(why.join(' · ')) + '</div>' : '') + '</td><td class="n">' + n(c.J.w, 2) + ' m · ' + n(c.J.v, 1) + '</td><td class="n"><b>' + c.b + '</b></td><td class="n">' + n(c.lha, 0) + '</td><td class="n">' + (S.mode === 'trv' ? '×' + n(c.x, 1) : (c.dev >= 0 ? '+' : '') + n(c.dev * 100, 1) + '%') + '</td><td class="small">' + esc(c.ds.join('/')) + (c.dr.v != null ? ' · ' + n(c.dr.v, 0) + '% <100 µm' + (c.dr.est ? ' (est.)' : '') : '') + '</td></tr>';
+  }).join('') + '</table></div>';
+};
+V.delivName = function (side) { var g = []; side.forEach(function (z) { var l = g[g.length - 1]; if (l && l.z === z) l.n += 2; else g.push({ z: z, n: 2 }); }); return g.map(function (x) { return x.n + ' ' + (x.z.colour || x.z.name).toLowerCase(); }).join(' + '); };
+V.delivFind = function (S, Z) {
+  var t = Math.min(S.top, S.nps), res = [];
+  Z.forEach(function (a) { Z.forEach(function (b) {
+    if (t === 0 && a !== Z[0]) return; if (t === S.nps && b !== Z[0]) return;
+    var side = []; for (var k = 0; k < S.nps; k++) side.push(k < t ? a : b);
+    var r0 = DC.eval(side, null, S); r0.side = side; r0.alt = null; res.push(r0);
+    if (r0.okN === r0.cells.length || !S.swivel) return;
+    Z.forEach(function (c) { if (c === a || c === b) return; var alt = side.map(function () { return c; }), r = DC.eval(side, alt, S); if (r.okN > r0.okN) { r.side = side; r.alt = alt; res.push(r); } });
+  }); });
+  res.sort(function (x, y) { return y.okN - x.okN || x.swN - y.swN || x.worst - y.worst; });
+  var nb = res[0] ? res[0].cells.length : 0;
+  return '<div id="dcout">' + (nb ? '' : '<div class="card">No blocks with row width, speed and hectares.</div>') + res.slice(0, 5).map(function (r, i) {
+    return '<div class="card"><h3>' + esc(V.delivName(r.side)) + (r.alt ? ' · 2nd nozzle ' + esc((r.alt[0].colour || r.alt[0].name).toLowerCase()) : '') + '</h3><p class="small"><b>' + (r.okN === nb ? 'Works on all ' + nb + ' blocks' : 'Misses ' + (nb - r.okN) + ' of ' + nb + ' blocks') + '</b>' + (r.swN ? ' · ' + r.swN + ' swivel positions' : '') + ' · worst ' + n(r.worst * 100, 1) + '% off <button class="btn" style="margin-left:8px" onclick="V._dc.mine=V._dcRes[' + i + '].side.map(function(z){return z.name});V._dc.alt=V._dcRes[' + i + '].alt?V._dcRes[' + i + '].alt.map(function(z){return z.name}):null;V._dc.tab=\'mine\';V.deliv()">Open in My nozzles</button></p>' + (i === 0 ? V.delivGrid(r, S) : '<details><summary class="small">per block</summary>' + V.delivGrid(r, S) + '</details>') + '</div>';
+  }).join('') + '</div>' + (V._dcRes = res.slice(0, 5), '');
+};
+V.delivMine = function (S, Z) {
+  var by = {}; Z.forEach(function (z) { by[z.name] = z; });
+  var mine = (S.mine || []).map(function (nm) { return by[nm]; }).filter(Boolean); while (mine.length < S.nps) mine.push(mine[mine.length - 1] || Z[Math.min(3, Z.length - 1)]); mine = mine.slice(0, S.nps);
+  var alt = (S.alt || []).map(function (nm) { return by[nm] || null; }); while (alt.length < S.nps) alt.push(null); alt = alt.slice(0, S.nps);
+  S.mine = mine.map(function (z) { return z.name; }); S.alt = alt.map(function (z) { return z ? z.name : null; });
+  var opt = function (sel, none) { return (none ? '<option value="">none</option>' : '') + Z.map(function (z) { return '<option' + (sel && sel.name === z.name ? ' selected' : '') + ' value="' + esc(z.name) + '">' + esc(z.colour || z.name) + '</option>'; }).join(''); };
+  var r = DC.eval(mine, alt, S), nb = r.cells.length;
+  return '<div id="dcout"><div class="card"><h3>My nozzles (one side, top to bottom; the other side is the same)</h3><div class="tw"><table><tr><th>Pos.</th><th>Main nozzle</th><th>2nd nozzle (swivel)</th></tr>' + mine.map(function (z, k) {
+    return '<tr><td>' + (k + 1) + '</td><td><select onchange="V._dc.mine[' + k + ']=this.value;V.deliv()">' + opt(z) + '</select></td><td><select onchange="V._dc.alt[' + k + ']=this.value||null;V.deliv()">' + opt(alt[k], true) + '</select></td></tr>'; }).join('') + '</table></div>' +
+    '<p><b>' + (r.okN === nb ? 'Works on all ' + nb + ' blocks' : 'Misses ' + (nb - r.okN) + ' of ' + nb + ' blocks') + '</b>' + (r.swN ? ' · ' + r.swN + ' swivel positions' : '') + ' · worst ' + n(r.worst * 100, 1) + '% off</p>' + V.delivGrid(r, S) + '</div></div>';
+};
 V.calMenu = function (on) {
-  var t = [['calib', 'Fill-up test'], ['catch', 'Catch test'], ['speed', 'Speed test'], ['nozzles', 'Nozzle charts']];
+  var t = [['calib', 'Fill-up test'], ['catch', 'Catch test'], ['speed', 'Speed test'], ['nozzles', 'Nozzle charts'], ['deliv', 'Delivery calibration']];
   return '<div class="bar noprint" style="margin:0 0 10px">' + t.map(function (x) { return '<button class="btn' + (x[0] === on ? ' pri' : '') + '" onclick="App.show(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div>';
 };
 V.speedCell = function (b) {
