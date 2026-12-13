@@ -67,7 +67,7 @@
   /** Tank strength (×) for one tank over all the instruction's blocks: total dilute water ÷ total sprayed water (weighted by ha).
       Below the 'concentrate above' setting it is ×1 (never weaker than dilute). */
   C.autoX = function (ins, L) {
-    var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
+    var cal = C.calOf(ins, L);
     if (cal && !C.trvOn(cal)) return 1;
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
     var conc = (L.settings && L.settings.concAbove) || 1.05, d = 0, w = 0;
@@ -80,10 +80,16 @@
     var x = d / w; return x > conc ? r2(x, 2) : 1;
   };
   /** The strength actually used: the one typed on the instruction, else the automatic one. */
-  C.tankX = function (ins, L) { var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0]; if (cal && !C.trvOn(cal)) return 1; var t = Number(ins.tankX); return t > 0 ? t : C.autoX(ins, L); };
+  /* The calibration of an instruction. Issued instructions carry the numbers frozen at issue (ins.frozen) – later updates or tests of the calibration never change them. */
+  C.calOf = function (ins, L) {
+    var c = (L.cals || []).filter(function (x) { return x.code === ins.cal; })[0], f = ins.frozen || {};
+    if (c && Number(f.out) > 0 && (!f.cal || f.cal === ins.cal)) c = Object.assign({}, c, { out: Number(f.out), speed: Number(f.speed) || c.speed, swath: Number(f.swath) || c.swath, pressure: f.pressure || c.pressure, frozen: true });
+    return c;
+  };
+  C.tankX = function (ins, L) { var cal = C.calOf(ins, L); if (cal && !C.trvOn(cal)) return 1; var t = Number(ins.tankX); return t > 0 ? t : C.autoX(ins, L); };
 
   C.lines = function (ins, L) {
-    var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
+    var cal = C.calOf(ins, L);
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
     var P = {}; (L.prods || []).forEach(function (p) { P[p.code] = p; });
     var X = C.tankX(ins, L);
@@ -126,7 +132,7 @@
 
   /** Tank mix per product: totals, full tanks, last tank, amount per full / last tank (rounded to the store's jug or scale). */
   C.mix = function (ins, L, lines) {
-    var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0], tank = cal && cal.tank;
+    var cal = C.calOf(ins, L), tank = cal && cal.tank;
     var s = L.settings || {}, P = {}; (L.prods || []).forEach(function (p) { P[p.code] = p; });
     var water = 0, seen = {};
     lines.forEach(function (l) { if (!seen[l.block] && l.waterTotal) { seen[l.block] = 1; water += l.waterTotal; } });
@@ -166,7 +172,7 @@
   /** Warnings for an instruction: {level:'stop'|'gap'|'warn'|'info', text}. 'stop' blocks Issue; 'gap' blocks only a GLOBALG.A.P. record (costing only is fine). ins.rec = 'Costing only' skips label checks. */
   C.warnings = function (ins, L, lines, stock, today) {
     var W = [], add = function (lv, t) { if (!W.some(function (w) { return w.text === t; })) W.push({ level: lv, text: t }); };
-    var cal = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0];
+    var cal = C.calOf(ins, L);
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
     var P = {}; (L.prods || []).forEach(function (p) { P[p.code] = p; });
     if (!cal) add('stop', 'Pick a calibration (sprayer setting).');
@@ -207,7 +213,7 @@
     lines.forEach(function (l) { if (l.basis === 'per 100 L water') cfs[l.cf] = 1; if (!l.dilTrv && l.dilute && noTrv.indexOf(l.block) < 0) noTrv.push(l.block); });
     if (noTrv.length) add('warn', 'No tree row volume (TRV) for ' + noTrv.join(', ') + ' – the minimum dilute volume is used; measure it on the TRV tab.');
     // vines: the sprayer factor comes from the sprayer's kind (Master Data – Farm › Equipment › Sprayer kind)
-    (function () { var calV = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0], vb = (ins.blocks || []).map(function (ib) { return B[ib.block]; }).filter(function (b) { return b && C.vine(b, L); });
+    (function () { var calV = C.calOf(ins, L), vb = (ins.blocks || []).map(function (ib) { return B[ib.block]; }).filter(function (b) { return b && C.vine(b, L); });
       if (vb.length && calV && !(calV.fs > 0)) add('warn', 'Vine blocks (' + vb.map(function (b) { return b.code; }).join(', ') + '): no vine sprayer factor for ' + (calV.sprayer || 'this sprayer') + ' – 1.00 used. Set its Sprayer kind on Master Data – Farm › Equipment.');
       vb.forEach(function (b) { if (!b.dilute) add('warn', b.code + ': no canopy measurement – measure height, width and leaf density on the TRV tab.'); }); })();
     // minimum dilute volume and target strength (aim 3–4× for good interception)
@@ -217,7 +223,7 @@
     if (per100.length) {
       var X = per100[0].cf;
       if (X < tLo || X > tHi) {
-        var cal2 = (L.cals || []).filter(function (c) { return c.code === ins.cal; })[0], tips = [], seenR = {};
+        var cal2 = C.calOf(ins, L), tips = [], seenR = {};
         lines.forEach(function (l) {
           var b = B[l.block]; if (!b || !l.dilute || !cal2 || !cal2.out || seenR[b.row]) return; seenR[b.row] = 1;
           var aim = C.aimWater(l.dilute, L), pw = C.passW(b, cal2), sp = aim && pw ? Math.round(600 * cal2.out / (aim * pw) * 10) / 10 : null;

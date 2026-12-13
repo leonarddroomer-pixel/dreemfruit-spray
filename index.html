@@ -70,7 +70,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v17';
+var VERSION = 'spray-v20';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -140,7 +140,7 @@ var App = {
     [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
     if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
     window.scrollTo(0, 0);
-    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, paid: V.paid, prog: V.prog, deliv: V.deliv, more: V.more })[v](arg);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, paid: V.paid, prog: V.prog, deliv: V.deliv, calset: V.calset, calupd: V.calupd, recv: V.recv, more: V.more })[v](arg);
     App.status();
   },
   /* send waiting records, then refresh lists and data */
@@ -249,7 +249,7 @@ V.edit = function (id) {
   if (loc[id]) { E = JSON.parse(JSON.stringify(loc[id])); return V.editor(); }
   var o = App.instr(id); if (!o) return toast('Not found.');
   if (o.Status === 'Done') return V.sheet(id);
-  E = { _local: 'S' + id, id: id, no: o['Instruction no.'], status: o.Status, planned: o['Planned date'] || today(), cal: o['Calibration code'] || '', stage: o['Growth stage'] || '', operator: o['Operator'] || '',
+  E = { _local: 'S' + id, id: id, frozen: { cal: o['Calibration code'], out: o['Cal output at issue (L/min)'], speed: o['Cal speed at issue (km/h)'], pressure: o['Cal pressure at issue (bar)'], swath: o['Cal swath at issue (m)'] }, no: o['Instruction no.'], status: o.Status, planned: o['Planned date'] || today(), cal: o['Calibration code'] || '', stage: o['Growth stage'] || '', operator: o['Operator'] || '',
     recBy: o['Recommended by (person code)'] || (App.L.settings || {}).recSpray || '', weatherTick: o['Weather on sheet (Yes = from station)'] !== 'No', notes: o['Notes'] || '', progRef: o['Programme ref'] || '', tankX: o['Tank X'] || '',
     blocks: (o.blocks || []).map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: (o.products || []).map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis || 'per 100 L water', unit: p.unit || 'mL', pest: p.pest || '', asApplied: p.asApplied === 'Yes', rec: p.rec || '' }; }) };
   E.rec = E.products.length && E.products.every(function (p) { return p.rec === 'Costing only'; }) ? 'Costing only' : '';
@@ -410,7 +410,7 @@ function ppeHtml(txt, size) {
 V.sheet = function (id) {
   var o = App.instr(id); if (!o) return toast('Sync first – instruction not on this phone yet.');
   var L = App.L, P = {}; L.prods.forEach(function (p) { P[p.code] = p; });
-  var ins = { cal: o['Calibration code'], planned: o['Planned date'], tankX: o['Tank X'], blocks: o.blocks.map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: o.products.map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis, unit: p.unit, pest: p.pest, asApplied: p.asApplied === 'Yes' }; }) };
+  var ins = { frozen: { cal: o['Calibration code'], out: o['Cal output at issue (L/min)'], speed: o['Cal speed at issue (km/h)'], pressure: o['Cal pressure at issue (bar)'], swath: o['Cal swath at issue (m)'] }, cal: o['Calibration code'], planned: o['Planned date'], tankX: o['Tank X'], blocks: o.blocks.map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: o.products.map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis, unit: p.unit, pest: p.pest, asApplied: p.asApplied === 'Yes' }; }) };
   var lines = SprayCalc.lines(ins, L), mix = SprayCalc.mix(ins, L, lines), cal = L.cals.filter(function (c) { return c.code === ins.cal; })[0] || {};
   var B = {}; L.blocks.forEach(function (b) { B[b.code] = b; });
   var pp = function (c) { return L.people.filter(function (x) { return x.code === c; })[0]; };
@@ -570,10 +570,70 @@ V.stockTable = function (rows) {
     return '<tr><td>' + esc(p.name) + (s.counted == null ? '<div class="small">never counted</div>' : '') + '</td><td class="n">' + n(s.onHand) + ' ' + esc(p.unit) + '</td><td class="n">' + n(s.need) + '</td><td class="n">' + (sh ? '<b>' + n(sh) + '</b>' : '–') + '</td><td class="n">' + (packs ? packs + ' × ' + n(p.pack) + ' ' + esc(p.unit) : sh ? n(sh) + ' ' + esc(p.unit) : '') + '</td></tr>';
   }).join('') + '</table></div>';
 };
+/* ---- receive a delivery: photo → the app reads it → the person checks every line against the paper → Accept → Master Data › Purchases (Estimated – not invoiced) ---- */
+V.recv = function () {
+  var R = V._rv = V._rv || { step: 'photo' }, P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
+  if (R.step === 'photo') {
+    $('main').innerHTML = '<div class="card"><h2>Receive a delivery</h2><p class="small">Take a clear photo of the delivery note (flat, in good light, the whole page). The app reads it and shows what it thinks is written – you check every line against the paper and accept.</p>' +
+      '<input type="file" accept="image/*" capture="environment" onchange="V.recvPhoto(this)">' +
+      '<div class="bar"><button class="btn" onclick="V._rv={step:\'check\',supplier:\'\',dn:\'\',date:today(),lines:[],other:[],manual:true};V.recv()">Type it in without a photo</button><button class="btn" onclick="V._rv=null;App.show(\'stock\')">Back</button></div></div>';
+    return;
+  }
+  if (R.step === 'reading') { $('main').innerHTML = '<div class="card">Reading the delivery note…</div>'; return; }
+  var opt = function (sel) { return '<option value="">Pick…</option>' + App.L.prods.slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; }).map(function (p) { return '<option value="' + esc(p.code) + '"' + (p.code === sel ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join(''); };
+  var sups = ['VIKING', 'KAAPAGRI'].concat(R.supplier && ['VIKING', 'KAAPAGRI'].indexOf(R.supplier) < 0 ? [R.supplier] : []);
+  var h = '<div class="card"><h2>Check the delivery note</h2>' + (R.thumb ? '<img src="data:image/jpeg;base64,' + R.thumb + '" style="width:100%;border-radius:8px;margin-bottom:8px" onclick="this.style.maxHeight=this.style.maxHeight?\'\':\'none\'">' : '') +
+    (R.manual ? '' : '<div class="w info">This is what the app read. Check each line against the paper – change anything that is wrong, remove lines that are not chemicals, add lines it missed.</div>') +
+    '<div class="row"><div><label>Supplier</label><select onchange="V._rv.supplier=this.value">' + '<option value="">Pick…</option>' + sups.map(function (s) { return '<option' + (s === R.supplier ? ' selected' : '') + '>' + esc(s) + '</option>'; }).join('') + '</select></div>' +
+    '<div><label>Delivery note no.</label><input value="' + esc(R.dn) + '" onchange="V._rv.dn=this.value.trim()"></div><div><label>Date received</label><input type="date" value="' + esc(R.date || today()) + '" onchange="V._rv.date=this.value"></div></div>' +
+    '<h3>Products</h3>' + R.lines.map(function (l, i) {
+      var p = P[l.code] || {};
+      return '<div class="it"' + (l.sure && l.sure !== 'good' ? ' style="border-left:4px solid #e0a800"' : '') + '>' + (l.raw ? '<div class="small">Read: “' + esc(l.raw) + '”' + (l.sure && l.sure !== 'good' ? ' – <b>' + esc(l.sure) + '</b>' : '') + '</div>' : '') +
+        '<div class="row"><div><label>Product</label><select onchange="V._rv.lines[' + i + '].code=this.value;V._rv.lines[' + i + '].unit=(App.L.prods.filter(function(p){return p.code===this.value},this)[0]||{}).unit;V.recv()">' + opt(l.code) + '</select></div>' +
+        '<div><label>Containers</label><input type="number" inputmode="decimal" step="any" value="' + esc(l.containers == null ? '' : l.containers) + '" onchange="V.recvQty(' + i + ',\'containers\',this.value)"></div>' +
+        '<div><label>Pack size (' + esc(p.unit || l.unit || '') + ')</label><input type="number" inputmode="decimal" step="any" value="' + esc(l.pack == null ? '' : l.pack) + '" onchange="V.recvQty(' + i + ',\'pack\',this.value)"></div></div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center"><div>Total: <b>' + (l.qty != null && l.qty !== '' ? n(l.qty, 3) + ' ' + esc(p.unit || l.unit || '') : '–') + '</b></div><button class="btn" onclick="V._rv.lines.splice(' + i + ',1);V.recv()">Remove</button></div></div>';
+    }).join('') +
+    (R.other && R.other.length ? '<details><summary class="small">Lines it could not match to a product (' + R.other.length + ')</summary>' + R.other.map(function (t) { return '<div class="small">' + esc(t) + ' <button class="btn" onclick="V._rv.lines.push({code:\'\',raw:' + esc(JSON.stringify(t)).replace(/"/g, '&quot;') + ',containers:null,pack:null,qty:null,sure:\'pick the product\'});V.recv()">Add as a line</button></div>'; }).join('') + '</details>' : '') +
+    '<div class="bar"><button class="btn" onclick="V._rv.lines.push({code:\'\',containers:null,pack:null,qty:null});V.recv()">+ Add a line</button></div>' +
+    (R.text ? '<details><summary class="small">Everything the app read</summary><pre class="small" style="white-space:pre-wrap">' + esc(R.text) + '</pre></details>' : '') +
+    '<p class="small">Accepting adds these lines to Purchases as <b>Estimated – not invoiced</b> (priced at the current quote) and puts them in stock. When the invoice comes, the same lines get the real price.</p>' +
+    '<div class="bar"><button class="btn pri" onclick="V.recvAccept()">✓ I checked it – Accept</button><button class="btn" onclick="if(confirm(\'Throw this delivery away?\')){V._rv=null;App.show(\'stock\')}">Cancel</button></div></div>';
+  $('main').innerHTML = h;
+};
+V.recvQty = function (i, k, v) {
+  var l = V._rv.lines[i]; l[k] = v === '' ? null : Number(v);
+  if (l.containers != null && l.pack) l.qty = Math.round(l.containers * l.pack * 1000) / 1000; else if (l.containers != null) l.qty = l.containers;
+  l.sure = 'good'; V.recv();
+};
+V.recvPhoto = function (input) {
+  var f = input.files && input.files[0]; if (!f) return;
+  if (!navigator.onLine) return toast('No signal – the photo is read on the server. Use "Type it in", or try again with signal.', 6000);
+  V._rv = { step: 'reading' }; V.recv();
+  Promise.all([Labels.shrink(f, 1800, 0.8), Labels.shrink(f, 700, 0.6)]).then(function (b) {
+    return Store.call('dnread', { photo: { b64: b[0], mime: 'image/jpeg' } }).then(function (r) {
+      V._rv = { step: 'check', supplier: r.supplier, dn: r.dn, date: r.date || today(), lines: r.lines || [], other: r.other || [], text: r.text, photo: r.photo, thumb: b[1] };
+      if (!V._rv.lines.length) toast('No products recognised – add the lines yourself.', 6000);
+      V.recv();
+    });
+  }).catch(function (e) { toast(e.message, 7000); V._rv = { step: 'photo' }; V.recv(); });
+};
+V.recvAccept = function () {
+  var R = V._rv;
+  if (!R.supplier) return toast('Pick the supplier.');
+  if (!R.dn) return toast('Type the delivery note number.');
+  var lines = R.lines.filter(function (l) { return l.code && Number(l.qty) > 0; });
+  if (!lines.length) return toast('Add at least one product with a quantity.');
+  if (lines.length < R.lines.length && !confirm((R.lines.length - lines.length) + ' line(s) without a product or quantity will be left out. Accept?')) return;
+  var P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
+  Store.queue('dnsave', { dn: { supplier: R.supplier, dn: R.dn, date: R.date, photo: R.photo || '', lines: lines.map(function (l) { return { code: l.code, name: (P[l.code] || {}).name, raw: l.raw || '', containers: l.containers, pack: l.pack, qty: l.qty, unit: (P[l.code] || {}).unit || l.unit || '' }; }) } }, 'Delivery ' + R.supplier + ' ' + R.dn);
+  V._rv = null; toast('Accepted – sending…'); App.sync(); App.show('stock');
+};
 V.stock = function () {
   var D = App.D || { stock: [] }, P = {}; App.L.prods.forEach(function (p) { P[p.code] = p; });
   var rows = (D.stock || []).filter(function (s) { return P[s.code]; }).sort(function (a, b) { return (b.need - b.onHand) - (a.need - a.onHand); });
   var h = '<div class="card"><h2>Chemical stock</h2><p class="small">On hand = last count + bought since (Purchases) − used since (accepted sprays). Need = drafts and issued instructions in the next 14 days.</p>' + V.stockTable(rows) + '</div>';
+  if (App.can('receive')) h += '<div class="bar"><button class="btn pri" onclick="V._rv=null;App.show(\'recv\')">📦 Receive a delivery</button></div>';
   if (App.can('count')) h += '<div class="bar"><button class="btn pri" onclick="V.countForm()">' + (Store.get('count', null) ? 'Carry on with the stock count' : 'Start a stock count') + '</button></div>';
   var lc = Store.get('lastCount', null), bad = lc && lc.diffs ? lc.diffs.filter(function (d) { return Math.abs(d.diff) >= 0.001; }) : [];
   if (lc && App.can('countmode')) h += '<div class="card"><h2>Last count ' + esc(lc.id) + ' (' + esc(lc.mode || '') + ')</h2>' + (bad.length ? '<div class="tw"><table><tr><th>Product</th><th class="n">Counted</th><th class="n">Book</th><th class="n">Diff</th></tr>' + bad.map(function (d) { return '<tr><td>' + esc(d.name) + '</td><td class="n">' + n(d.counted) + ' ' + esc(d.unit) + '</td><td class="n">' + n(d.book) + '</td><td class="n" style="color:#c62828;font-weight:600">' + (d.diff > 0 ? '+' : '') + n(d.diff) + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">Everything matched the book.</div>') + '</div>';
@@ -839,10 +899,34 @@ V.paid = function () {
   Store.call('paid', {}).then(function (d) { V._paid = { t: Date.now(), d: d }; Store.set('paid', V._paid); go(d); })
     .catch(function (e) { var c = Store.get('paid', null); if (c) { toast('No signal – showing prices from ' + new Date(c.t).toLocaleString('en-GB')); go(c.d); } else $('main').innerHTML = '<div class="card"><div class="w stop">' + esc(e.message) + '</div></div>'; });
 };
+/* ---- spray cost month close (13 Dec 2026): Owner + people on Settings "Can close the spray cost month". Months close in order, from day N of the next month. ---- */
+V.closeCard = function (c) {
+  if (!c) return '';
+  var mm = function (m) { return m ? m.slice(5) + '/' + m.slice(0, 4) : '–'; };
+  var h = '<div class="card noprint"><h2>Month close</h2><table><tr><th>Closed up to</th><td class="n">' + (c.to ? mm(c.to) : 'nothing closed yet') + '</td></tr>' +
+    (c.next ? '<tr><th>Next month to close</th><td class="n"><b>' + mm(c.next) + '</b></td></tr><tr><th>Can be closed from</th><td class="n">' + dmy(c.due) + '</td></tr>' : '') + '</table>' +
+    '<p class="small">Closing freezes the price and cost of every accepted spray in that month. Sprays still Draft or Issued in that month must be accepted or cancelled first. A price change after closing (late invoice) is booked as an adjustment in the next month closed.</p>';
+  if (c.can && c.next) {
+    var early = today() < c.due;
+    h += early ? '<div class="w">' + mm(c.next) + ' can be closed from ' + dmy(c.due) + '.</div>' :
+      '<div class="bar"><button class="btn ' + (V._closeArm ? 'pri' : '') + '" onclick="V.closeMonth(\'' + c.next + '\')">' + (V._closeArm ? 'Tap again to close ' + mm(c.next) + ' – this cannot be undone' : 'Close ' + mm(c.next)) + '</button></div>';
+  }
+  return h + '</div>';
+};
+V.closeMonth = function (m) {
+  if (!V._closeArm) { V._closeArm = m; V.costs(); setTimeout(function () { if (V._closeArm) { V._closeArm = null; if (App.view === 'costs') V.costs(); } }, 8000); return; }
+  V._closeArm = null;
+  toast('Closing ' + m + '…');
+  Store.call('closemonth', { month: m }).then(function (d) {
+    V._costs = null;
+    toast(m + ' closed: ' + d.lines + ' lines, ' + R(d.total) + (d.adjustments ? '; ' + d.adjustments + ' adjustment(s) ' + R(d.adjTotal) : '') + (d.noPrice ? '; ' + d.noPrice + ' line(s) had no price' : ''));
+    V.costs();
+  }).catch(function (e) { toast(e.message); V.costs(); });
+};
 V.costs = function () {
   var F = V._cf = V._cf || { st: 'Done', m: '' };
   $('main').innerHTML = '<div class="card">Loading costs…</div>';
-  var go = function (lines) {
+  var go = function (lines, close) {
     var Lr = lines.filter(function (l) { return (F.st === 'All' || (F.st === 'Done' ? l.st === 'Done' : l.st !== 'Done')) && (!F.m || (l.d || '').slice(0, 7) === F.m); });
     var months = {}; lines.forEach(function (l) { if (l.d) months[l.d.slice(0, 7)] = 1; });
     var sum = function (a, k) { return a.reduce(function (s, x) { return s + (x[k] || 0); }, 0); };
@@ -859,7 +943,7 @@ V.costs = function () {
     var tot = sum(sprays, 'c'), ha = sum(sprays, 'ha'), BH = {}; App.L.blocks.forEach(function (b) { BH[b.code] = b.ha; });
     var h = '<div class="card noprint"><h2>Spray costs</h2><div class="row"><div><label>Show</label><select onchange="V._cf.st=this.value;V.costs()">' + [['Done', 'Sprayed (accepted)'], ['Planned', 'Planned (draft + issued)'], ['All', 'All']].map(function (o) { return '<option value="' + o[0] + '"' + (F.st === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>' +
       '<div><label>Month</label><select onchange="V._cf.m=this.value;V.costs()"><option value="">Whole season</option>' + Object.keys(months).sort().map(function (m) { return '<option value="' + m + '"' + (F.m === m ? ' selected' : '') + '>' + m.slice(5) + '/' + m.slice(0, 4) + '</option>'; }).join('') + '</select></div></div>' +
-      '<p class="small">Price per line = latest invoice on or before the spray date (Purchases), else the quote valid then (Prices). From the spreadsheet\'s Instr Calc, so it matches the hub.</p><div class="bar"><button class="btn" onclick="App.show(\'paid\')">Prices paid – every invoice</button></div></div>';
+      '<p class="small">Price per line = <b>weighted average</b> of everything bought this season up to the spray date (invoices and delivery notes not yet invoiced), else the quote valid then. Once a month is closed its prices are frozen; a late invoice becomes an adjustment in the next month closed. From the spreadsheet\'s Instr Calc, so it matches the hub.</p><div class="bar"><button class="btn" onclick="App.show(\'paid\')">Prices paid – every invoice</button></div></div>' + V.closeCard(close);
     h += '<div class="card"><h2>Summary</h2><table>' +
       '<tr><th>Sprays</th><td class="n">' + sprays.length + '</td></tr><tr><th>Hectares sprayed (sum of each spray)</th><td class="n">' + n(ha, 2) + '</td></tr>' +
       '<tr><th>Total cost</th><td class="n"><b>' + R(tot) + '</b></td></tr><tr><th>Average per ha per spray</th><td class="n">' + (ha ? R(tot / ha) : '–') + '</td></tr></table>' +
@@ -867,7 +951,7 @@ V.costs = function () {
       (((App.D || {}).priceFlags || []).length ? '<div class="w warn">' + App.D.priceFlags.length + ' invoice line(s) differ from the quote – see Quotes.</div>' : '') + '</div>';
     h += '<div class="card"><h2>Per spray</h2>' + (sprays.length ? '<div class="tw"><table><tr><th>No.</th><th>Date</th><th>Blocks</th><th class="n">ha</th><th class="n">Cost</th><th class="n">R/ha</th></tr>' +
       sprays.map(function (s) { return '<tr><td><b>' + esc(s.no) + '</b><div class="small">' + esc(s.st) + '</div></td><td>' + dmy(s.d) + '</td><td>' + esc(Object.keys(s.blocks).join(', ')) +
-        '<details><summary class="small">products</summary>' + s.lines.reduce(function (a, l) { var k = l.p; var x = a.filter(function (y) { return y.p === k; })[0]; if (!x) a.push(x = { p: k, name: l.name, unit: l.unit, q: 0, c: 0, pr: l.pr }); x.q += l.q || 0; x.c += l.c || 0; return a; }, []).map(function (x) { return '<div class="small">' + esc(x.name) + ': ' + n(x.q, 3) + ' ' + esc(x.unit) + ' × ' + (x.pr > 0 ? R(x.pr) : 'no price') + ' = ' + R(x.c) + '</div>'; }).join('') + '</details></td><td class="n">' + n(s.ha, 2) + '</td><td class="n"><b>' + R(s.c) + '</b></td><td class="n">' + (s.ha ? R(s.c / s.ha) : '–') + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">No sprays for this choice.</div>') + '</div>';
+        '<details><summary class="small">products</summary>' + s.lines.reduce(function (a, l) { var k = l.p; var x = a.filter(function (y) { return y.p === k; })[0]; if (!x) a.push(x = { p: k, name: l.name, unit: l.unit, q: 0, c: 0, pr: l.pr }); x.q += l.q || 0; x.c += l.c || 0; x.src = l.src; return a; }, []).map(function (x) { return '<div class="small">' + esc(x.name) + ': ' + n(x.q, 3) + ' ' + esc(x.unit) + ' × ' + (x.pr > 0 ? R(x.pr) : 'no price') + ' = ' + R(x.c) + (x.src ? ' <i>(' + esc(x.src) + ')</i>' : '') + '</div>'; }).join('') + '</details></td><td class="n">' + n(s.ha, 2) + '</td><td class="n"><b>' + R(s.c) + '</b></td><td class="n">' + (s.ha ? R(s.c / s.ha) : '–') + '</td></tr>'; }).join('') + '</table></div>' : '<div class="empty">No sprays for this choice.</div>') + '</div>';
     var bl = Object.keys(Bk).map(function (k) { return Bk[k]; }).sort(function (a, b) { return a.b.localeCompare(b.b); });
     h += '<div class="card"><h2>Per block</h2><div class="tw"><table><tr><th>Block</th><th>Crop</th><th class="n">Sprays</th><th class="n">Cost</th><th class="n">R per ha (block)</th></tr>' +
       bl.map(function (b) { var bh = BH[b.b]; return '<tr><td><b>' + esc(b.b) + '</b></td><td>' + esc(b.crop) + '</td><td class="n">' + Object.keys(b.ids).length + '</td><td class="n">' + R(b.c) + '</td><td class="n">' + (bh ? R(b.c / bh) : '–') + '</td></tr>'; }).join('') + '</table></div></div>';
@@ -878,9 +962,9 @@ V.costs = function () {
       Object.keys(Mo).sort().map(function (m) { return '<tr><td>' + (m === '?' ? 'no date' : m.slice(5) + '/' + m.slice(0, 4)) + '</td><td class="n">' + Object.keys(Mo[m].ids).length + '</td><td class="n">' + R(Mo[m].c) + '</td></tr>'; }).join('') + '</table></div></div>';
     $('main').innerHTML = h;
   };
-  if (V._costs && Date.now() - V._costs.t < 120000) return go(V._costs.lines);
-  Store.call('costs', {}).then(function (d) { V._costs = { t: Date.now(), lines: d.lines || [] }; Store.set('costs', V._costs); go(V._costs.lines); })
-    .catch(function (e) { var c = Store.get('costs', null); if (c) { toast('No signal – showing costs from ' + new Date(c.t).toLocaleString('en-GB')); go(c.lines); } else $('main').innerHTML = '<div class="card"><div class="w stop">' + esc(e.message) + '</div></div>'; });
+  if (V._costs && Date.now() - V._costs.t < 120000) return go(V._costs.lines, V._costs.close);
+  Store.call('costs', {}).then(function (d) { V._costs = { t: Date.now(), lines: d.lines || [], close: d.close || null }; Store.set('costs', V._costs); go(V._costs.lines, V._costs.close); })
+    .catch(function (e) { var c = Store.get('costs', null); if (c) { toast('No signal – showing costs from ' + new Date(c.t).toLocaleString('en-GB')); go(c.lines, null); } else $('main').innerHTML = '<div class="card"><div class="w stop">' + esc(e.message) + '</div></div>'; });
 };
 
 /* ---- tree row volume ---- */
@@ -1071,8 +1155,56 @@ V.delivMine = function (S, Z) {
     return '<tr><td>' + (k + 1) + '</td><td><select onchange="V._dc.mine[' + k + ']=this.value;V.deliv()">' + opt(z) + '</select></td><td><select onchange="V._dc.alt[' + k + ']=this.value||null;V.deliv()">' + opt(alt[k], true) + '</select></td></tr>'; }).join('') + '</table></div>' +
     '<p><b>' + (r.okN === nb ? 'Works on all ' + nb + ' blocks' : 'Misses ' + (nb - r.okN) + ' of ' + nb + ' blocks') + '</b>' + (r.swN ? ' · ' + r.swN + ' swivel positions' : '') + ' · worst ' + n(r.worst * 100, 1) + '% off</p>' + V.delivGrid(r, S) + '</div></div>';
 };
+/* ---- calibration settings: each calibration is a version; "Update" ends it and makes the next version (CAL-X → CAL-X.2). Issued sprays keep the numbers frozen at issue. ---- */
+V.calFlow = function (nozzles, bar) {
+  var ch = App.L.nozzleChart || { bars: [], nozzles: [] }, i = ch.bars.indexOf(Number(bar)), tot = 0, miss = [];
+  if (i < 0) return { tot: null, miss: ['no table row for ' + bar + ' bar'] };
+  (nozzles || []).filter(function (z) { return z.open; }).forEach(function (z) {
+    var nz = ch.nozzles.filter(function (x) { return x.name.toLowerCase() === String(z.nozzle).toLowerCase(); })[0], f = nz ? nz.flow[i] : null;
+    if (f > 0) tot += f; else if (miss.indexOf(z.nozzle) < 0) miss.push(z.nozzle);
+  });
+  return { tot: Math.round(tot * 100) / 100, miss: miss };
+};
+V.calset = function () {
+  var L = App.L, t = today(), can = App.can('caledit'), F = V._cs = V._cs || { old: false };
+  var cur = L.cals.filter(function (c) { return (!c.from || c.from <= t) && (!c.to || c.to >= t); }), old = L.cals.filter(function (c) { return cur.indexOf(c) < 0; });
+  var card = function (c) {
+    var lha = [3, 3.25, 3.5].map(function (w) { return c.out && c.speed ? n(600 * c.out / (c.speed * w), 0) + ' (' + w + ' m)' : '–'; }).join(' · ');
+    return '<div class="it"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>' + esc(c.code) + '</b>' + (can && cur.indexOf(c) >= 0 ? '<button class="btn" onclick="App.show(\'calupd\',\'' + esc(c.code) + '\')">Update calibration</button>' : '') + '</div>' +
+      '<div class="small">' + esc(c.sprayer + (c.sprayerName ? ' ' + c.sprayerName : '') + ' / ' + c.tractor) + ' · ' + esc(c.stage || '') + ' · ' + esc((c.crops || []).join(', ')) + '</div>' +
+      '<div>Gear <b>' + esc(c.gear || '–') + '</b> · <b>' + esc(c.rpm || '–') + '</b> rpm · <b>' + n(c.speed, 2) + '</b> km/h · <b>' + esc(c.pressure || '–') + '</b> bar · ' + esc(c.nozzleType || '') + '</div>' +
+      '<div>' + n(c.out, 2) + ' L/min → L/ha: ' + lha + '</div>' +
+      '<div class="small">Valid ' + (c.from ? dmy(c.from) : '–') + ' to ' + (c.to ? dmy(c.to) : 'now') + (c.prev ? ' · previous version ' + esc(c.prev) : '') + ' · ' + esc(c.status || '') + '</div>' +
+      (c.notes ? '<div class="small">' + esc(c.notes) + '</div>' : '') + '</div>';
+  };
+  $('main').innerHTML = V.calMenu('calset') + '<div class="card"><h2>Calibrations in use</h2><p class="small">A calibration is never changed once made. <b>Update calibration</b> ends this version and adds the next one (e.g. CAL-SPR1-S325B2 → CAL-SPR1-S325B2.2) from the date you choose. Sprays already issued keep the numbers they were issued with.' + (can ? '' : ' Only Owner and Office can update calibrations.') + '</p><div class="list">' + (cur.map(card).join('') || '<div class="empty">None valid today.</div>') + '</div></div>' +
+    '<div class="card"><h2 onclick="V._cs.old=!V._cs.old;V.calset()" style="cursor:pointer">' + (F.old ? '▾' : '▸') + ' Ended and earlier versions (' + old.length + ')</h2>' + (F.old ? '<div class="list">' + old.map(card).join('') + '</div>' : '') + '</div>';
+};
+V.calupd = function (code) {
+  var L = App.L, c = L.cals.filter(function (x) { return x.code === code; })[0]; if (!c) return App.show('calset');
+  var U = V._cu = (V._cu && V._cu.code === code) ? V._cu : { code: code, from: today(), gear: c.gear, rpm: c.rpm, speed: c.speed, pressure: c.pressure, setup: c.setup, nozzlesOpen: c.nozzlesOpen, nozzleType: c.nozzleType, output: '', crops: c.cropsTxt || (c.crops || []).join(', '), stage: c.stage, why: '' };
+  var st = (L.setups || []).filter(function (s) { return s.code === U.setup; })[0], noz = st ? st.nozzles : c.nozzles, fl = V.calFlow(noz, U.pressure);
+  var outUse = Number(U.output) > 0 ? Number(U.output) : (fl.tot && !fl.miss.length ? fl.tot : null);
+  var base = code.replace(/\.\d+$/, ''), next = base + '.' + (Math.max.apply(null, [1].concat(L.cals.filter(function (x) { return x.code.indexOf(base + '.') === 0; }).map(function (x) { return parseInt(x.code.slice(base.length + 1), 10) || 1; }))) + 1);
+  var inp = function (k, lab, type) { return '<div><label>' + lab + '</label><input ' + (type ? 'type="' + type + '" step="any" inputmode="decimal" ' : '') + 'value="' + esc(U[k] == null ? '' : U[k]) + '" onchange="V._cu.' + k + '=this.value;V.calupd(\'' + esc(code) + '\')"></div>'; };
+  $('main').innerHTML = V.calMenu('calset') + '<div class="card"><h2>Update ' + esc(code) + '</h2><p class="small">Saves as a new version <b>' + esc(next) + '</b>. ' + esc(code) + ' ends the day before it starts. Sprays already issued with ' + esc(code) + ' do not change.</p>' +
+    '<div class="row">' + inp('from', 'New version valid from', 'date') + inp('gear', 'Gear') + inp('rpm', 'Engine RPM', 'number') + '</div>' +
+    '<div class="row">' + inp('speed', 'Speed (km/h)', 'number') + inp('pressure', 'Pressure (bar)', 'number') + '<div><label>Nozzle setup</label><select onchange="V._cu.setup=this.value;V.calupd(\'' + esc(code) + '\')">' + (L.setups || []).map(function (s) { return '<option value="' + esc(s.code) + '"' + (s.code === U.setup ? ' selected' : '') + '>' + esc(s.code + ' – ' + s.name) + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="row">' + inp('crops', 'Crop codes') + inp('stage', 'Growth stage') + inp('output', 'Output L/min (blank = nozzle table)', 'number') + '</div>' +
+    '<div class="w info">Nozzle table at ' + esc(U.pressure) + ' bar: <b>' + (fl.tot != null ? n(fl.tot, 2) + ' L/min' : '–') + '</b>' + (fl.miss.length ? ' – no flow for ' + esc(fl.miss.join(', ')) + ' at this pressure: type the measured output or pick another pressure' : '') +
+    (outUse && U.speed ? '<br>L/ha: ' + [3, 3.25, 3.5].map(function (w) { return n(600 * outUse / (U.speed * w), 0) + ' (' + w + ' m rows)'; }).join(' · ') : '') + '</div>' +
+    '<label>Why (kept on the record)</label><input value="' + esc(U.why) + '" placeholder="e.g. new tractor, TRV grew, pressure 9 bar" onchange="V._cu.why=this.value">' +
+    '<p class="small">Changing gear, RPM or speed clears the speed test link – do a speed test for the new setting. Do a catch test after changing pressure or nozzles.</p>' +
+    '<div class="bar"><button class="btn pri" onclick="V.calupdSend()">Save as ' + esc(next) + '</button><button class="btn" onclick="V._cu=null;App.show(\'calset\')">Cancel</button></div></div>';
+};
+V.calupdSend = function () {
+  var U = V._cu; if (!navigator.onLine) return toast('Needs signal.');
+  if (!U.why) return toast('Type why it changed.');
+  toast('Saving…');
+  Store.call('calupdate', { up: U }).then(function (r) { toast('Saved: ' + r.code + ' (' + r.ended + ' ended)', 6000); V._cu = null; App.sync().then(function () { App.show('calset'); }); }).catch(function (e) { toast(e.message, 7000); });
+};
 V.calMenu = function (on) {
-  var t = [['calib', 'Fill-up test'], ['catch', 'Catch test'], ['speed', 'Speed test'], ['nozzles', 'Nozzle charts'], ['deliv', 'Delivery calibration']];
+  var t = [['calib', 'Fill-up test'], ['catch', 'Catch test'], ['speed', 'Speed test'], ['nozzles', 'Nozzle charts'], ['deliv', 'Delivery calibration'], ['calset', 'Settings']];
   return '<div class="bar noprint" style="margin:0 0 10px">' + t.map(function (x) { return '<button class="btn' + (x[0] === on ? ' pri' : '') + '" onclick="App.show(\'' + x[0] + '\')">' + x[1] + '</button>'; }).join('') + '</div>';
 };
 V.speedCell = function (b) {
