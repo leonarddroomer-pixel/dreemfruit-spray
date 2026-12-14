@@ -58,6 +58,7 @@ td.n,th.n{text-align:right}
 .who button{padding:14px;border:1px solid var(--line);border-radius:12px;background:#fff;font:inherit;text-align:left}
 .who button small{display:block;color:var(--mut)}
 @media print{header,nav,.noprint{display:none!important}main{padding:0}.card{border:0}}
+.printonly{display:none}@media print{.printonly{display:block}}
 </style>
 </head>
 <body>
@@ -70,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v22';
+var VERSION = 'spray-v23';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -130,6 +131,7 @@ var App = {
     if (App.can('calib')) t.push(['calib', 'Calibration']);
     t.push(['stock', 'Stock']);
     if (App.can('quote')) t.push(['quotes', 'Quotes']);
+    t.push(['records', 'Records']);
     if (App.can('cost')) t.push(['costs', 'Costs']);
     t.push(['trv', 'TRV'], ['markets', 'Markets'], ['more', '☰']);
     $('nav').style.display = 'flex';
@@ -140,7 +142,7 @@ var App = {
     [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
     if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
     window.scrollTo(0, 0);
-    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, paid: V.paid, prog: V.prog, deliv: V.deliv, calset: V.calset, calupd: V.calupd, recv: V.recv, more: V.more })[v](arg);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, records: V.records, paid: V.paid, prog: V.prog, deliv: V.deliv, calset: V.calset, calupd: V.calupd, recv: V.recv, more: V.more })[v](arg);
     App.status();
   },
   /* send waiting records, then refresh lists and data */
@@ -176,7 +178,7 @@ var App = {
       .then(function () { App.busy = false; $('syncbtn').disabled = false; App.status(); });
   },
   mapId: function (local, r) { var d = Store.get('drafts', {}); if (local && d[local]) { d[local].id = r.id; d[local].no = r.no; d[local].sentStatus = r.status; Store.set('drafts', d); } },
-  instr: function (id) { return ((App.D || {}).instructions || []).filter(function (o) { return o['Instruction ID'] === id; })[0]; }
+  instr: function (id) { var f = function (a) { return (a || []).filter(function (o) { return o['Instruction ID'] === id; })[0]; }; return f((App.D || {}).instructions) || f(((V._recs || Store.get('records', null) || {}).d || {}).instructions); }
 };
 
 /* ---------------- views ---------------- */
@@ -900,6 +902,61 @@ V.paid = function () {
     .catch(function (e) { var c = Store.get('paid', null); if (c) { toast('No signal – showing prices from ' + new Date(c.t).toLocaleString('en-GB')); go(c.d); } else $('main').innerHTML = '<div class="card"><div class="w stop">' + esc(e.message) + '</div></div>'; });
 };
 /* ---- spray cost month close (13 Dec 2026): Owner + people on Settings "Can close the spray cost month". Months close in order, from day N of the next month. ---- */
+/* ---- spray records (everyone): every accepted spray, filter and group by season, block, cultivar, product, pest, month. Tap a line for the full spray sheet. ---- */
+V.records = function () {
+  var F = V._rf = V._rf || { season: '', block: '', cult: '', prod: '', pest: '', month: '', by: 'date', desc: true, all: false, q: '' };
+  var go = function (d) {
+    var L = App.L, CN = {}; (L.blocks || []).forEach(function (b) { if (b.cult) CN[b.cult] = b.cultivar; });
+    var lines = (d.lines || []).filter(function (l) { return F.all || l.rec !== 'Costing only'; });
+    var opt = function (k, lab) { var o = {}; lines.forEach(function (l) { var v = typeof k === 'function' ? k(l) : l[k]; if (v) o[v[0]] = v[1]; }); return Object.keys(o).sort().map(function (v) { return [v, o[v]]; }); };
+    var pick = function (key, lab, list) { return '<div><label>' + lab + '</label><select onchange="V._rf.' + key + '=this.value;V.records()"><option value="">All</option>' + list.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (F[key] === x[0] ? ' selected' : '') + '>' + esc(x[1]) + '</option>'; }).join('') + '</select></div>'; };
+    var seasons = opt(function (l) { return [l.season, l.season]; }), blocks = opt(function (l) { return [l.b, l.b]; }), cults = opt(function (l) { return l.cult ? [l.cult, CN[l.cult] || l.cult] : null; }),
+      prods = opt(function (l) { return [l.p, l.name || l.p]; }), pests = opt(function (l) { return l.pest ? [l.pest, l.pestName || l.pest] : null; }), months = opt(function (l) { return l.d ? [l.d.slice(0, 7), l.d.slice(5, 7) + '/' + l.d.slice(0, 4)] : null; });
+    var q = F.q.toLowerCase().trim();
+    var R = lines.filter(function (l) {
+      return (!F.season || l.season === F.season) && (!F.block || l.b === F.block) && (!F.cult || l.cult === F.cult) && (!F.prod || l.p === F.prod) && (!F.pest || l.pest === F.pest) && (!F.month || (l.d || '').slice(0, 7) === F.month) &&
+        (!q || [l.no, l.b, l.name, l.ai, l.pestName, CN[l.cult] || ''].join(' ').toLowerCase().indexOf(q) >= 0);
+    }).sort(function (a, b) { var c = (a.d || '').localeCompare(b.d || ''); return (F.desc ? -c : c) || a.b.localeCompare(b.b); });
+    var flag = function (l) {
+      var f = [];
+      if (/^WITHHOLDING/.test(l.wh) && l.whOver !== 'Overridden') f.push('<span class="w stop" style="display:inline-block;padding:1px 6px">' + esc(l.wh) + '</span>');
+      else if (/^HORTGRO/.test(l.wh)) f.push('<span class="w warn" style="display:inline-block;padding:1px 6px">' + esc(l.wh) + '</span>');
+      if (/OVER LABEL/.test(l.label)) f.push('<span class="w stop" style="display:inline-block;padding:1px 6px">' + esc(l.label) + '</span>');
+      if (l.rec === 'Costing only') f.push('<span class="pill">Costing only</span>');
+      return f.length ? '<div>' + f.join(' ') + '</div>' : '';
+    };
+    var row = function (l) {
+      return '<tr onclick="App.show(\'sheet\',\'' + esc(l.id) + '\')" style="cursor:pointer"><td>' + dmy(l.d) + '<div class="small">' + esc(l.no) + '</div></td><td><b>' + esc(l.b) + '</b><div class="small">' + esc(CN[l.cult] || l.cult || '') + '</div></td>' +
+        '<td><b>' + esc(l.name || l.p) + '</b><div class="small">' + esc(l.ai || '') + '</div>' + flag(l) + '</td><td>' + esc(l.pestName || '–') + '</td>' +
+        '<td class="n">' + n(l.dose) + ' ' + esc(l.unit) + '<div class="small">' + esc(/ha/.test(l.basis) ? 'per ha' : '/100 L' + (l.x > 1.01 ? ' ×' + n(l.x) : '')) + '</div></td><td class="n">' + n(l.q, 3) + ' ' + esc(l.qu) + '<div class="small">' + n(l.water, 0) + ' L/ha</div></td></tr>';
+    };
+    var head = '<tr><th>Date</th><th>Block</th><th>Product</th><th>Target</th><th class="n">Dose</th><th class="n">Used</th></tr>';
+    var keyOf = { block: function (l) { return l.b; }, cult: function (l) { return CN[l.cult] || l.cult || '–'; }, prod: function (l) { return l.name || l.p; }, pest: function (l) { return l.pestName || '–'; }, month: function (l) { return (l.d || '').slice(0, 7); } }[F.by];
+    var body;
+    if (!keyOf) {
+      body = '<div class="tw"><table>' + head + R.map(row).join('') + '</table></div>';
+    } else {
+      var G = {}; R.forEach(function (l) { var k = keyOf(l); (G[k] = G[k] || []).push(l); });
+      body = Object.keys(G).sort().map(function (k) { var a = G[k], sp = {}; a.forEach(function (l) { sp[l.id + l.b] = 1; });
+        return '<h3 style="margin:14px 0 4px">' + esc(F.by === 'month' ? k.slice(5) + '/' + k.slice(0, 4) : k) + ' <span class="small">· ' + Object.keys(sp).length + ' block sprays · ' + a.length + ' lines</span></h3><div class="tw"><table>' + head + a.map(row).join('') + '</table></div>'; }).join('');
+    }
+    var sprays = {}; R.forEach(function (l) { sprays[l.id] = 1; });
+    var byBtn = function (k, lab) { return '<button class="btn' + (F.by === k ? ' pri' : '') + '" onclick="V._rf.by=\'' + k + '\';V.records()">' + lab + '</button>'; };
+    $('main').innerHTML = '<div class="card noprint"><h2>Spray records</h2><p class="small">Every accepted spray, one line per block and product. Tap a line for the full spray sheet. Red = withholding or over the label; amber = Hortgro export rule. Updated ' + esc(d.at || '') + '.</p>' +
+      '<div class="row">' + pick('season', 'Season', seasons) + pick('block', 'Block', blocks) + pick('cult', 'Cultivar', cults) + '</div>' +
+      '<div class="row">' + pick('prod', 'Product', prods) + pick('pest', 'Pest / disease', pests) + pick('month', 'Month', months) + '</div>' +
+      '<div class="row"><div><label>Search</label><input value="' + esc(F.q) + '" placeholder="block, product, active, pest…" oninput="V._rf.q=this.value;clearTimeout(V._rt);V._rt=setTimeout(V.records,300)"></div>' +
+      '<div><label>Costing-only sprays</label><select onchange="V._rf.all=this.value===\'1\';V.records()"><option value="0"' + (F.all ? '' : ' selected') + '>Leave out (GLOBALG.A.P. record)</option><option value="1"' + (F.all ? ' selected' : '') + '>Include (all sprays)</option></select></div></div>' +
+      '<label>Group by</label><div class="bar">' + byBtn('date', 'Date') + byBtn('block', 'Block') + byBtn('cult', 'Cultivar') + byBtn('prod', 'Product') + byBtn('pest', 'Pest') + byBtn('month', 'Month') +
+      '<button class="btn" onclick="V._rf.desc=!V._rf.desc;V.records()">' + (F.desc ? 'Newest first ↓' : 'Oldest first ↑') + '</button><button class="btn" onclick="V._rf={by:\'date\',desc:true,all:false,q:\'\'};V.records()">Clear filters</button><button class="btn" onclick="window.print()">🖨 Print / PDF</button></div></div>' +
+      '<div class="card"><h2 class="printonly">Spray records ' + esc(F.season || d.season || '') + (F.block ? ' – block ' + esc(F.block) : '') + '</h2><p class="small">' + Object.keys(sprays).length + ' sprays · ' + R.length + ' lines</p>' + (R.length ? body : '<div class="empty">No sprays for this choice.</div>') + '</div>';
+  };
+  var c = V._recs || Store.get('records', null);
+  if (c && Date.now() - c.t < 120000) return go(c.d);
+  $('main').innerHTML = '<div class="card">Loading spray records…</div>';
+  Store.call('records', {}).then(function (d) { V._recs = { t: Date.now(), d: d }; Store.set('records', V._recs); go(d); })
+    .catch(function (e) { if (c) { toast('No signal – showing records from ' + new Date(c.t).toLocaleString('en-GB')); go(c.d); } else $('main').innerHTML = '<div class="card"><div class="w stop">' + esc(e.message) + '</div></div>'; });
+};
 V.closeCard = function (c) {
   if (!c) return '';
   var mm = function (m) { return m ? m.slice(5) + '/' + m.slice(0, 4) : '–'; };
