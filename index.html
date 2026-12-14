@@ -71,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v24';
+var VERSION = 'spray-v25';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -1137,16 +1137,45 @@ var DC = {
   },
   M: {},
   best0: function (side, J, S) {
-    var list = side.concat(side), best = null;
-    for (var b = S.plo; b <= S.phi; b++) {
-      if (list.some(function (z) { return isNaN(DC.flow(z, b)); })) continue;
-      var q = list.reduce(function (a, z) { return a + DC.flow(z, b); }, 0), lha = 600 * q / (J.v * J.w), dev = lha / J.tgt - 1, x = J.dil ? J.dil / lha : 0;
-      var ds = list.map(function (z) { return DC.drop(z, b); }).filter(function (d, i, a) { return a.indexOf(d) === i; }), dr = DC.drift(list, b);
-      var dOk = ds.every(function (d) { return d === '–' || S.drops.indexOf(d) >= 0; }) && !(S.drift > 0 && dr.v != null && dr.v > S.drift + 1e-9);
-      var onT = J.dil ? (x >= S.xlo - 1e-9 && x <= S.xhi + 1e-9) : Math.abs(dev) * 100 <= S.tol + 1e-9, c = { b: b, q: q, lha: lha, dev: dev, x: x, ds: ds, dr: dr, dOk: dOk, onT: onT, ok: onT && dOk };
-      if (!best || (c.ok && !best.ok) || (c.ok === best.ok && Math.abs(dev) < Math.abs(best.dev))) best = c;
-    }
-    return best || { b: '–', q: 0, lha: 0, dev: 9, x: 0, ds: [], dr: {}, dOk: false, onT: false, ok: false };
+    var best = null;
+    for (var b = S.plo; b <= S.phi; b++) { var c = DC.at(side, J, S, b); if (c && (!best || (c.ok && !best.ok) || (c.ok === best.ok && Math.abs(c.dev) < Math.abs(best.dev)))) best = c; }
+    return best || DC.none;
+  },
+  none: { b: '–', q: 0, lha: 0, dev: 9, x: 0, ds: [], dr: {}, dOk: false, onT: false, ok: false },
+  /** one side set at one whole bar for one block (memoised) */
+  at: function (side, J, S, b) {
+    var key = side.map(function (z) { return z.name; }).join('|') + '#' + J.v + '#' + J.w + '#' + J.tgt + '#' + (J.dil || 0) + '@' + b; if (key in DC.A) return DC.A[key];
+    var list = side.concat(side);
+    if (list.some(function (z) { return isNaN(DC.flow(z, b)); })) return DC.A[key] = null;
+    var q = list.reduce(function (a, z) { return a + DC.flow(z, b); }, 0), lha = 600 * q / (J.v * J.w), dev = lha / J.tgt - 1, x = J.dil ? J.dil / lha : 0;
+    var ds = list.map(function (z) { return DC.drop(z, b); }).filter(function (d, i, a) { return a.indexOf(d) === i; }), dr = DC.drift(list, b);
+    var dOk = ds.every(function (d) { return d === '–' || S.drops.indexOf(d) >= 0; }) && !(S.drift > 0 && dr.v != null && dr.v > S.drift + 1e-9);
+    var onT = J.dil ? (x >= S.xlo - 1e-9 && x <= S.xhi + 1e-9) : Math.abs(dev) * 100 <= S.tol + 1e-9;
+    return DC.A[key] = { b: b, q: q, lha: lha, dev: dev, x: x, ds: ds, dr: dr, dOk: dOk, onT: onT, ok: onT && dOk };
+  },
+  A: {},
+  /** Leonard 14/12/2026: limit how many different pressures one calibration uses, so the driver is not given 30 settings.
+      Each block may use its main nozzles or the swivel set the free search found for it; the best set of up to maxp whole bars wins (most blocks OK, then fewest swivels, then smallest worst error). */
+  limitP: function (cells, main, S) {
+    var used = {}; cells.forEach(function (c) { if (typeof c.b === 'number') used[c.b] = 1; });
+    var maxp = Math.round(S.maxp || 0); if (!(maxp > 0) || Object.keys(used).length <= maxp) return cells;
+    var bars = []; for (var b = S.plo; b <= S.phi; b++) bars.push(b);
+    var opts = cells.map(function (c) { var o = {}; bars.forEach(function (b) {
+      var m = DC.at(main, c.J, S, b), w = c.sw.length ? DC.at(c.used, c.J, S, b) : null, pickM = m && (!w || (m.ok && !w.ok) || (m.ok === w.ok && Math.abs(m.dev) <= Math.abs(w.dev) + 1e-9));
+      o[b] = pickM ? { r: m, sw: [], used: main } : w ? { r: w, sw: c.sw, used: c.used } : null; }); return o; });
+    var best = null;
+    var score = function (set) {
+      var okN = 0, swN = 0, worst = 0, ch = cells.map(function (c, i) { var bb = null; set.forEach(function (b) { var t = opts[i][b]; if (!t) return; if (!bb || (t.r.ok && !bb.r.ok) || (t.r.ok === bb.r.ok && (t.sw.length < bb.sw.length || (t.sw.length === bb.sw.length && Math.abs(t.r.dev) < Math.abs(bb.r.dev))))) bb = t; }); return bb; });
+      ch.forEach(function (t) { if (!t) { worst = 9; return; } if (t.r.ok) okN++; swN += t.sw.length; worst = Math.max(worst, Math.abs(t.r.dev)); });
+      return { okN: okN, swN: swN, worst: worst, ch: ch, set: set.slice() };
+    };
+    var rec = function (start, set) {
+      if (set.length) { var sc = score(set); if (!best || sc.okN > best.okN || (sc.okN === best.okN && (sc.swN < best.swN || (sc.swN === best.swN && (sc.worst < best.worst - 1e-9 || (Math.abs(sc.worst - best.worst) < 1e-9 && sc.set.length < best.set.length)))))) best = sc; }
+      if (set.length === maxp) return;
+      for (var k = start; k < bars.length; k++) { set.push(bars[k]); rec(k + 1, set); set.pop(); }
+    };
+    rec(0, []);
+    return cells.map(function (c, i) { var t = best.ch[i]; if (!t) return Object.assign({}, c, DC.none, { sw: [], used: main }); return Object.assign({}, c, t.r, { sw: t.sw, used: t.used }); });
   },
   jobs: function (S) {
     var L = App.L, mn = L.settings.minDil || 1500, J = [];
@@ -1169,27 +1198,28 @@ var DC = {
         for (var mi = 0; mi < masks.length; mi++) { var mm = masks[mi]; if (found && pop(mm) > lvl) break; var side = main.map(function (z, k) { return (mm >> k) & 1 ? alt[k] : z; }), t = DC.best(side, J, S); if (t.ok && (!found || Math.abs(t.dev) < Math.abs(found.r.dev))) { found = { r: t, m: mm, side: side }; lvl = pop(mm); } }
         if (found) { r = found.r; used = found.side; for (var k2 = 0; k2 < n; k2++) if ((found.m >> k2) & 1) sw.push(k2); }
       }
-      var c = Object.assign({ J: J, sw: sw, used: used, need: DC.need(main.concat(main), J.tgt * J.v * J.w / 600) }, r);
-      if (c.ok) okN++; swN += sw.length; worst = Math.max(worst, Math.abs(c.dev)); cells.push(c);
+      cells.push(Object.assign({ J: J, sw: sw, used: used, need: DC.need(main.concat(main), J.tgt * J.v * J.w / 600) }, r));
     });
-    return { cells: cells, okN: okN, worst: worst, swN: swN };
+    cells = DC.limitP(cells, main, S);
+    var ps = {}; cells.forEach(function (c) { if (c.ok) okN++; swN += c.sw.length; worst = Math.max(worst, Math.abs(c.dev)); if (typeof c.b === 'number') ps[c.b] = 1; });
+    return { cells: cells, okN: okN, worst: worst, swN: swN, bars: Object.keys(ps).map(Number).sort(function (a, b) { return a - b; }) };
   },
   S: function () {
     var st = App.L.settings || {}, s = V._dc = V._dc || {};
     var d = { mode: 'trv', tgt: 500, tol: 3, tx: Math.round(((st.tLo || 3) + (st.tHi || 4)) / 2 * 10) / 10, xlo: st.tLo || 3, xhi: st.tHi || 4, plo: st.plo || 8, phi: st.phi || 12, drift: st.drift || 0,
-      drops: String(st.drops || 'VF, F').split(/\s*,\s*/), nps: 6, top: 1, swivel: true, tab: 'find', mine: null, alt: null };
+      drops: String(st.drops || 'VF, F').split(/\s*,\s*/), maxp: st.maxp != null && st.maxp !== '' ? st.maxp : 2, nps: 6, top: 1, swivel: true, tab: 'find', mine: null, alt: null };
     for (var k in d) if (s[k] === undefined) s[k] = d[k];
     return s;
   }
 };
 V.deliv = function () {
-  V._dcRun = null; DC.M = {}; DC._dt = {};
+  V._dcRun = null; DC.M = {}; DC.A = {}; DC._dt = {};
   var S = DC.S(), Z = DC.nz(); if (!Z.length) { $('main').innerHTML = V.calMenu('deliv') + '<div class="card">No nozzle table in the lists yet – sync first.</div>'; return; }
   var inp = function (k, lab, step) { return '<div><label>' + lab + '</label><input type="number" step="' + (step || 1) + '" value="' + esc(S[k]) + '" onchange="V._dc.' + k + '=Number(this.value);V.deliv()"></div>'; };
   var h = V.calMenu('deliv') + '<div class="card"><h2>Delivery calibration</h2><p class="small">Mistblowers, every row. Works out which nozzles and which whole bar give each block the water it needs, at the block\'s own speed and row width. Flows are the catalogue (new nozzles) – confirm with a catch test at each pressure. Pressure range, drift limit, droplet classes and strength come from Settings; change them here to try other options.</p>' +
     '<div class="row"><div><label>Target</label><select onchange="V._dc.mode=this.value;V.deliv()"><option value="trv"' + (S.mode === 'trv' ? ' selected' : '') + '>Each block\'s TRV ÷ strength ×</option><option value="fixed"' + (S.mode === 'fixed' ? ' selected' : '') + '>Fixed L/ha</option></select></div>' +
     (S.mode === 'trv' ? inp('tx', 'Aim for ×', 0.1) + inp('xlo', 'Allowed × from', 0.1) + inp('xhi', 'Allowed × to', 0.1) : inp('tgt', 'Target L/ha', 10) + inp('tol', 'Allowed ±%', 1)) + '</div>' +
-    '<div class="row">' + inp('plo', 'Pressure from (bar)') + inp('phi', 'Pressure to (bar)') + inp('drift', 'Drift limit % under 100 µm (0 = none)') + '</div>' +
+    '<div class="row">' + inp('plo', 'Pressure from (bar)') + inp('phi', 'Pressure to (bar)') + inp('drift', 'Drift limit % under 100 µm (0 = none)') + inp('maxp', 'Most different pressures (0 = any)') + '</div>' +
     '<div class="row">' + inp('nps', 'Open nozzles per side') + inp('top', 'Top nozzles per side') + '<div><label>Droplet classes allowed</label><input value="' + esc(S.drops.join(', ')) + '" onchange="V._dc.drops=this.value.toUpperCase().split(/\\s*,\\s*/);V.deliv()"></div></div>' +
     '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"' + (S.swivel ? ' checked' : '') + ' onchange="V._dc.swivel=this.checked;V.deliv()"> Allow swivel to the 2nd nozzle (last resort, fewest positions)</label>' +
     '<div class="bar"><button class="btn' + (S.tab === 'find' ? ' pri' : '') + '" onclick="V._dc.tab=\'find\';V.deliv()">Find nozzle sets</button><button class="btn' + (S.tab === 'mine' ? ' pri' : '') + '" onclick="V._dc.tab=\'mine\';V.deliv()">My nozzles</button><button class="btn" onclick="print()">🖨 Print</button></div></div>';
@@ -1214,11 +1244,11 @@ V.delivFind = function (S, Z) {
   var side = function (a, b) { var s = []; for (var k = 0; k < S.nps; k++) s.push(k < t ? a : b); return s; };
   var jobs = [], i = 0, total = 0;
   var show = function () {
-    res.sort(function (x, y) { return y.okN - x.okN || x.swN - y.swN || x.worst - y.worst; });
+    res.sort(function (x, y) { return y.okN - x.okN || x.swN - y.swN || x.bars.length - y.bars.length || x.worst - y.worst; });
     var nb = res[0] ? res[0].cells.length : 0, top = res.slice(0, 5); V._dcRes = top;
     var el = $('dcout'); if (!el) return;
     el.innerHTML = (nb ? '' : '<div class="card">No blocks with row width, speed and hectares.</div>') + top.map(function (r, k) {
-      return '<div class="card"><h3>' + esc(V.delivName(r.side)) + (r.alt ? ' · 2nd nozzle ' + esc((r.alt[0].colour || r.alt[0].name).toLowerCase()) : '') + '</h3><p class="small"><b>' + (r.okN === nb ? 'Works on all ' + nb + ' blocks' : 'Misses ' + (nb - r.okN) + ' of ' + nb + ' blocks') + '</b>' + (r.swN ? ' · ' + r.swN + ' swivel positions' : '') + ' · worst ' + n(r.worst * 100, 1) + '% off <button class="btn" style="margin-left:8px" onclick="V._dc.mine=V._dcRes[' + k + '].side.map(function(z){return z.name});V._dc.alt=V._dcRes[' + k + '].alt?V._dcRes[' + k + '].alt.map(function(z){return z.name}):null;V._dc.tab=\'mine\';V.deliv()">Open in My nozzles</button></p>' + (k === 0 ? V.delivGrid(r, S) : '<details><summary class="small">per block</summary>' + V.delivGrid(r, S) + '</details>') + '</div>';
+      return '<div class="card"><h3>' + esc(V.delivName(r.side)) + (r.alt ? ' · 2nd nozzle ' + esc((r.alt[0].colour || r.alt[0].name).toLowerCase()) : '') + '</h3><p class="small"><b>' + (r.okN === nb ? 'Works on all ' + nb + ' blocks' : 'Misses ' + (nb - r.okN) + ' of ' + nb + ' blocks') + '</b> · <b>' + (r.bars.length === 1 ? 'one pressure: ' : r.bars.length + ' pressures: ') + r.bars.join(', ') + ' bar</b>' + (r.swN ? ' · ' + r.swN + ' swivel positions' : '') + ' · worst ' + n(r.worst * 100, 1) + '% off <button class="btn" style="margin-left:8px" onclick="V._dc.mine=V._dcRes[' + k + '].side.map(function(z){return z.name});V._dc.alt=V._dcRes[' + k + '].alt?V._dcRes[' + k + '].alt.map(function(z){return z.name}):null;V._dc.tab=\'mine\';V.deliv()">Open in My nozzles</button></p>' + (k === 0 ? V.delivGrid(r, S) : '<details><summary class="small">per block</summary>' + V.delivGrid(r, S) + '</details>') + '</div>';
     }).join('');
   };
   var prog = function (txt) { var e = $('dcprog'); if (e) e.textContent = txt; };
@@ -1250,7 +1280,7 @@ V.delivMine = function (S, Z) {
   var r = DC.eval(mine, alt, S), nb = r.cells.length;
   return '<div id="dcout"><div class="card"><h3>My nozzles (one side, top to bottom; the other side is the same)</h3><div class="tw"><table><tr><th>Pos.</th><th>Main nozzle</th><th>2nd nozzle (swivel)</th></tr>' + mine.map(function (z, k) {
     return '<tr><td>' + (k + 1) + '</td><td><select onchange="V._dc.mine[' + k + ']=this.value;V.deliv()">' + opt(z) + '</select></td><td><select onchange="V._dc.alt[' + k + ']=this.value||null;V.deliv()">' + opt(alt[k], true) + '</select></td></tr>'; }).join('') + '</table></div>' +
-    '<p><b>' + (r.okN === nb ? 'Works on all ' + nb + ' blocks' : 'Misses ' + (nb - r.okN) + ' of ' + nb + ' blocks') + '</b>' + (r.swN ? ' · ' + r.swN + ' swivel positions' : '') + ' · worst ' + n(r.worst * 100, 1) + '% off</p>' + V.delivGrid(r, S) + '</div></div>';
+    '<p><b>' + (r.okN === nb ? 'Works on all ' + nb + ' blocks' : 'Misses ' + (nb - r.okN) + ' of ' + nb + ' blocks') + '</b> · <b>' + (r.bars.length === 1 ? 'one pressure: ' : r.bars.length + ' pressures: ') + r.bars.join(', ') + ' bar</b>' + (r.swN ? ' · ' + r.swN + ' swivel positions' : '') + ' · worst ' + n(r.worst * 100, 1) + '% off</p>' + V.delivGrid(r, S) + '</div></div>';
 };
 /* ---- calibration settings: each calibration is a version; "Update" ends it and makes the next version (CAL-X → CAL-X.2). Issued sprays keep the numbers frozen at issue. ---- */
 V.calFlow = function (nozzles, bar) {
