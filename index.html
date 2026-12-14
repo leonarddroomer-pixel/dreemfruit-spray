@@ -71,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v23';
+var VERSION = 'spray-v24';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -131,7 +131,7 @@ var App = {
     if (App.can('calib')) t.push(['calib', 'Calibration']);
     t.push(['stock', 'Stock']);
     if (App.can('quote')) t.push(['quotes', 'Quotes']);
-    t.push(['records', 'Records']);
+    t.push(['register', 'Instructions'], ['records', 'Records']);
     if (App.can('cost')) t.push(['costs', 'Costs']);
     t.push(['trv', 'TRV'], ['markets', 'Markets'], ['more', '☰']);
     $('nav').style.display = 'flex';
@@ -142,7 +142,7 @@ var App = {
     [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
     if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
     window.scrollTo(0, 0);
-    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, records: V.records, paid: V.paid, prog: V.prog, deliv: V.deliv, calset: V.calset, calupd: V.calupd, recv: V.recv, more: V.more })[v](arg);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, records: V.records, register: V.register, paid: V.paid, prog: V.prog, deliv: V.deliv, calset: V.calset, calupd: V.calupd, recv: V.recv, more: V.more })[v](arg);
     App.status();
   },
   /* send waiting records, then refresh lists and data */
@@ -903,6 +903,46 @@ V.paid = function () {
 };
 /* ---- spray cost month close (13 Dec 2026): Owner + people on Settings "Can close the spray cost month". Months close in order, from day N of the next month. ---- */
 /* ---- spray records (everyone): every accepted spray, filter and group by season, block, cultivar, product, pest, month. Tap a line for the full spray sheet. ---- */
+/* ---- instruction register (everyone): every instruction of the season in number order, as issued. No sorting; switch Open / Closed / All. Gaps in the numbering are shown (cancelled or deleted). ---- */
+V.register = function () {
+  var F = V._gf = V._gf || 'all';
+  var go = function (rd) {
+    var L = App.L || {}, P = {}; (L.people || []).forEach(function (x) { P[x.code] = x.name; });
+    var PR = {}; (L.prods || []).forEach(function (x) { PR[x.code] = x.name; });
+    var M = {}; ((App.D || {}).instructions || []).concat((rd || {}).instructions || []).forEach(function (o) { if (o && o['Instruction ID']) M[o['Instruction ID']] = o; });
+    var all = Object.keys(M).map(function (k) { return M[k]; });
+    var num = function (o) { var m = String(o['Instruction no.'] || '').match(/^(.*?)(\d+)$/); return m ? { pre: m[1], n: +m[2] } : { pre: '', n: 0 }; };
+    all.sort(function (a, b) { return num(a).n - num(b).n; });
+    var cnt = { Draft: 0, Issued: 0, Done: 0 }; all.forEach(function (o) { if (cnt[o.Status] !== undefined) cnt[o.Status]++; });
+    // gaps in the numbering
+    var gaps = [], pre = '', seen = {}; all.forEach(function (o) { var x = num(o); if (x.n) { seen[x.n] = 1; pre = pre || x.pre; } });
+    var nums = Object.keys(seen).map(Number); var mx = nums.length ? Math.max.apply(null, nums) : 0;
+    for (var i = 1; i < mx; i++) if (!seen[i]) gaps.push(pre + ('00' + i).slice(-3));
+    var show = all.filter(function (o) { return F === 'all' || (F === 'open' ? (o.Status === 'Draft' || o.Status === 'Issued') : o.Status === 'Done'); });
+    var line = function (o) {
+      var bl = (o.blocks || []).map(function (b) { return b.block + (b.done === 'No' ? ' (not done)' : ''); }).join(', ');
+      var pr = (o.products || []).map(function (p) { return PR[p.prod] || p.prod; }).join(' + ');
+      var d = o.Status === 'Done' ? 'sprayed ' + dmy(o['Sprayed date'] || o['Planned date']) : 'planned ' + dmy(o['Planned date']);
+      var who = [o['Issued by'] ? 'issued by ' + (P[o['Issued by']] || o['Issued by']) : '', o.Operator ? 'driver ' + (P[o.Operator] || o.Operator) : '', o['Accepted by'] ? 'accepted by ' + (P[o['Accepted by']] || o['Accepted by']) : ''].filter(String).join(' · ');
+      var go2 = o.Status === 'Draft' ? 'edit' : 'sheet';
+      return '<div class="it" onclick="App.show(\'' + go2 + '\',\'' + esc(o['Instruction ID']) + '\')"><span class="pill ' + esc(o.Status) + '">' + esc(o.Status === 'Done' ? 'Done – closed' : o.Status === 'Issued' ? 'Issued – open' : o.Status) + '</span> <b>' + esc(o['Instruction no.']) + '</b> · ' + esc(d) +
+        '<div>' + esc(bl) + '</div><div class="small">' + esc(pr) + '</div>' + (who ? '<div class="small">' + esc(who) + '</div>' : '') + '</div>';
+    };
+    var gapLine = function (g) { return '<div class="it" style="opacity:.7"><span class="pill">Not on the list</span> <b>' + esc(g) + '</b><div class="small">Cancelled or deleted – check the Instructions tab in the spreadsheet.</div></div>'; };
+    var list = show.map(line);
+    if (F === 'all' && gaps.length) { // put the gaps in their place in the number order
+      var out = [], gi = 0; show.forEach(function (o, k) { var n0 = num(o).n; while (gi < gaps.length && +gaps[gi].slice(-3) < n0) out.push(gapLine(gaps[gi++])); out.push(list[k]); }); while (gi < gaps.length) out.push(gapLine(gaps[gi++])); list = out;
+    }
+    var sw = function (k, lab) { return '<button class="btn' + (F === k ? ' pri' : '') + '" onclick="V._gf=\'' + k + '\';V.register()">' + lab + '</button>'; };
+    $('main').innerHTML = '<div class="kpis"><div class="kpi"><div class="small">Drafts</div><div class="v">' + cnt.Draft + '</div></div><div class="kpi' + (cnt.Issued ? ' warn' : '') + '"><div class="small">Issued – open</div><div class="v">' + cnt.Issued + '</div></div>' +
+      '<div class="kpi"><div class="small">Done – closed</div><div class="v">' + cnt.Done + '</div></div><div class="kpi' + (gaps.length ? ' warn' : '') + '"><div class="small">Numbers not on the list</div><div class="v">' + gaps.length + '</div></div></div>' +
+      '<div class="card"><h2>All instructions</h2><p class="small">Every instruction in number order, as issued. Tap one to open its spray sheet (or a draft to edit it).</p><div class="bar noprint">' + sw('all', 'All') + sw('open', 'Open') + sw('closed', 'Closed') + '<button class="btn" onclick="window.print()">🖨 Print / PDF</button></div>' +
+      '<div class="list">' + (list.join('') || '<div class="empty">No instructions yet.</div>') + '</div></div>';
+  };
+  var c = V._recs || Store.get('records', null);
+  go(c && c.d);
+  if (!c || Date.now() - c.t > 120000) Store.call('records', {}).then(function (d) { V._recs = { t: Date.now(), d: d }; Store.set('records', V._recs); if (App.view === 'register') go(d); }).catch(function () {});
+};
 V.records = function () {
   var F = V._rf = V._rf || { season: '', block: '', cult: '', prod: '', pest: '', month: '', by: 'date', desc: true, all: false, q: '' };
   var go = function (d) {
