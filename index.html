@@ -71,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v25';
+var VERSION = 'spray-v26';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -1215,13 +1215,32 @@ var DC = {
 V.deliv = function () {
   V._dcRun = null; DC.M = {}; DC.A = {}; DC._dt = {};
   var S = DC.S(), Z = DC.nz(); if (!Z.length) { $('main').innerHTML = V.calMenu('deliv') + '<div class="card">No nozzle table in the lists yet – sync first.</div>'; return; }
-  var inp = function (k, lab, step) { return '<div><label>' + lab + '</label><input type="number" step="' + (step || 1) + '" value="' + esc(S[k]) + '" onchange="V._dc.' + k + '=Number(this.value);V.deliv()"></div>'; };
+  var HELP = {
+    mode: 'Each block\'s TRV ÷ strength: every block gets its own L/ha = its Tree Row Volume dilute (at least 1 500 L/ha) ÷ the strength you aim for. Fixed L/ha: every block aims for the same L/ha.',
+    tx: 'The strength to aim for. 3.5 means the tank is mixed 3.5 times stronger than dilute, so a block needs its TRV dilute ÷ 3.5 in L/ha. Usually 3 to 4.',
+    xlo: 'Weakest strength a block may get and still be OK. Below this the block shows red: too weak.',
+    xhi: 'Strongest strength a block may get and still be OK. Above this the block shows red: too strong.',
+    tgt: 'The water every block should get, in litres per hectare.',
+    tol: 'How far a block may be off the target L/ha and still be OK. 5 = within 5 % either way.',
+    plo: 'Lowest whole bar the driver may use. The app only picks pressures from here to Pressure to.',
+    phi: 'Highest whole bar the driver may use.',
+    drift: 'Most of the spray (by volume) allowed in droplets under 100 µm, from the Albuz droplet tests. Lower = less drift but coarser spray. 0 = do not check drift.',
+    maxp: 'Most different pressures one setting may use over all the blocks, so the driver is not changing pressure for every block. 1 = one pressure for all blocks. 0 = no limit.',
+    nps: 'How many nozzles are open on each side of the sprayer.',
+    top: 'How many of the open nozzles at the top of each side get the top colour; the rest get the lower colour. 0 = all nozzles the same colour.',
+    drops: 'Albuz droplet classes you allow, with commas: VF = very fine, F = fine, M = medium. A nozzle at a pressure that gives another class is not used.',
+    swivel: 'Each nozzle body holds a 2nd nozzle you can swivel to. Tick to let the app use it only where the main nozzles cannot reach, on as few positions as possible.'
+  };
+  // hover (computer) shows the help; tap the i (phone) shows it under the box
+  var hl = function (k, lab) { return '<label title="' + esc(HELP[k]) + '" style="cursor:help">' + lab + ' <span onclick="var d=this.parentNode.parentNode.querySelector(\'.dch\');d.style.display=d.style.display===\'block\'?\'none\':\'block\'" style="color:#2a6fdb;cursor:pointer">ⓘ</span></label>'; };
+  var hd = function (k) { return '<div class="small dch" style="display:none;margin-top:4px">' + esc(HELP[k]) + '</div>'; };
+  var inp = function (k, lab, step) { return '<div title="' + esc(HELP[k] || '') + '">' + hl(k, lab) + '<input type="number" step="' + (step || 1) + '" value="' + esc(S[k]) + '" onchange="V._dc.' + k + '=Number(this.value);V.deliv()">' + hd(k) + '</div>'; };
   var h = V.calMenu('deliv') + '<div class="card"><h2>Delivery calibration</h2><p class="small">Mistblowers, every row. Works out which nozzles and which whole bar give each block the water it needs, at the block\'s own speed and row width. Flows are the catalogue (new nozzles) – confirm with a catch test at each pressure. Pressure range, drift limit, droplet classes and strength come from Settings; change them here to try other options.</p>' +
-    '<div class="row"><div><label>Target</label><select onchange="V._dc.mode=this.value;V.deliv()"><option value="trv"' + (S.mode === 'trv' ? ' selected' : '') + '>Each block\'s TRV ÷ strength ×</option><option value="fixed"' + (S.mode === 'fixed' ? ' selected' : '') + '>Fixed L/ha</option></select></div>' +
+    '<div class="row"><div title="' + esc(HELP.mode) + '" style="flex:2;min-width:240px">' + hl('mode', 'Target') + '<select onchange="V._dc.mode=this.value;V.deliv()"><option value="trv"' + (S.mode === 'trv' ? ' selected' : '') + '>Per block: TRV ÷ strength</option><option value="fixed"' + (S.mode === 'fixed' ? ' selected' : '') + '>Fixed L/ha for all blocks</option></select>' + hd('mode') + '</div>' +
     (S.mode === 'trv' ? inp('tx', 'Aim for ×', 0.1) + inp('xlo', 'Allowed × from', 0.1) + inp('xhi', 'Allowed × to', 0.1) : inp('tgt', 'Target L/ha', 10) + inp('tol', 'Allowed ±%', 1)) + '</div>' +
     '<div class="row">' + inp('plo', 'Pressure from (bar)') + inp('phi', 'Pressure to (bar)') + inp('drift', 'Drift limit % under 100 µm (0 = none)') + inp('maxp', 'Most different pressures (0 = any)') + '</div>' +
-    '<div class="row">' + inp('nps', 'Open nozzles per side') + inp('top', 'Top nozzles per side') + '<div><label>Droplet classes allowed</label><input value="' + esc(S.drops.join(', ')) + '" onchange="V._dc.drops=this.value.toUpperCase().split(/\\s*,\\s*/);V.deliv()"></div></div>' +
-    '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" style="width:auto"' + (S.swivel ? ' checked' : '') + ' onchange="V._dc.swivel=this.checked;V.deliv()"> Allow swivel to the 2nd nozzle (last resort, fewest positions)</label>' +
+    '<div class="row">' + inp('nps', 'Open nozzles per side') + inp('top', 'Top nozzles per side') + '<div title="' + esc(HELP.drops) + '">' + hl('drops', 'Droplet classes allowed') + '<input value="' + esc(S.drops.join(', ')) + '" onchange="V._dc.drops=this.value.toUpperCase().split(/\\s*,\\s*/);V.deliv()">' + hd('drops') + '</div></div>' +
+    '<label title="' + esc(HELP.swivel) + '" style="display:flex;gap:8px;align-items:center;cursor:help"><input type="checkbox" style="width:auto"' + (S.swivel ? ' checked' : '') + ' onchange="V._dc.swivel=this.checked;V.deliv()"> Allow swivel to the 2nd nozzle (last resort, fewest positions)</label>' +
     '<div class="bar"><button class="btn' + (S.tab === 'find' ? ' pri' : '') + '" onclick="V._dc.tab=\'find\';V.deliv()">Find nozzle sets</button><button class="btn' + (S.tab === 'mine' ? ' pri' : '') + '" onclick="V._dc.tab=\'mine\';V.deliv()">My nozzles</button><button class="btn" onclick="print()">🖨 Print</button></div></div>';
   $('main').innerHTML = h + '<div id="dcout" class="card">Working it out…</div>';
   setTimeout(function () { $('dcout').outerHTML = S.tab === 'find' ? V.delivFind(S, Z) : V.delivMine(S, Z); }, 30);
