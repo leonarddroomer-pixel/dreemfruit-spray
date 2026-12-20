@@ -170,7 +170,58 @@
   };
 
   /** Warnings for an instruction: {level:'stop'|'gap'|'warn'|'info', text}. 'stop' blocks Issue; 'gap' blocks only a GLOBALG.A.P. record (costing only is fine). ins.rec = 'Costing only' skips label checks. */
-  C.warnings = function (ins, L, lines, stock, today) {
+  /* ---- mixing rules (Master Data › Mixing Rules). A rule side matches a product by code, trade name or Mix group (exact),
+     or as a whole word in its trade name, Type or active ingredients (e.g. "Oil", "Copper", "Urea", "Insecticide"). ---- */
+  C.mixMatch = function (side, p, L) {
+    if (!p) return false;
+    var s = String(side || '').trim().toLowerCase(); if (!s) return false;
+    var groups = String(((L.mix || {}).groups || {})[p.code] || '').toLowerCase().split(/\s*,\s*/).filter(String);
+    if (s === String(p.code).toLowerCase() || s === String(p.name || '').toLowerCase() || groups.indexOf(s) >= 0) return true;
+    var ais = ((L.actives || {})[p.code] || []).map(function (a) { return a.ai; }).concat([p.ai || '']);
+    var re = new RegExp('(^|[^a-z])' + s.replace(/[^a-z0-9 ]/g, '') + '([^a-z]|$)');
+    return [p.name, p.type].concat(ais).some(function (t) { return re.test(String(t || '').toLowerCase()); }) || ais.some(function (a) { return a && C.aiKey(a) === C.aiKey(s); });
+  };
+  C.mixRules = function (L, date) { return ((L.mix || {}).rules || []).filter(function (r) { return (!r.from || !date || r.from <= date) && (!r.to || !date || r.to >= date); }); };
+  /** Rules hit by two products: [{rule, p, q}] (each rule once per pair). */
+  C.mixPair = function (p, q, L, date) {
+    return C.mixRules(L, date).filter(function (r) { return (C.mixMatch(r.a, p, L) && C.mixMatch(r.b, q, L)) || (C.mixMatch(r.b, p, L) && C.mixMatch(r.a, q, L)); });
+  };
+  /** Rules hit inside one tank: [{r, p, q}]. */
+  C.mixHits = function (ins, L) {
+    var P = {}; (L.prods || []).forEach(function (p) { P[p.code] = p; });
+    var ps = []; (ins.products || []).forEach(function (ip) { var p = P[ip.prod]; if (p && ps.indexOf(p) < 0) ps.push(p); });
+    var out = [];
+    for (var i = 0; i < ps.length; i++) for (var j = i + 1; j < ps.length; j++) C.mixPair(ps[i], ps[j], L, ins.planned).forEach(function (r) { out.push({ r: r, p: ps[i], q: ps[j] }); });
+    return out;
+  };
+  /** Other sprays on the same blocks closer than a rule's "days apart": [{r, p, q, other, date, blocks, done}]. hist = App.D.instructions. */
+  C.mixGaps = function (ins, L, hist) {
+    var d0 = ins.planned; if (!d0 || !hist) return [];
+    var P = {}; (L.prods || []).forEach(function (p) { P[p.code] = p; });
+    var mine = (ins.blocks || []).map(function (b) { return b.block; }), out = [];
+    var rules = C.mixRules(L, d0).filter(function (r) { return r.days > 0; }); if (!rules.length) return [];
+    var day = function (iso) { return Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5; };
+    hist.forEach(function (h) {
+      if (!h || h['Instruction ID'] === ins.id || ['Done', 'Issued', 'Draft'].indexOf(h.Status) < 0) return;
+      var d = String(h['Sprayed date'] || h['Planned date'] || '').slice(0, 10); if (!/^\d{4}-\d\d-\d\d$/.test(d)) return;
+      var gap = Math.abs(day(d) - day(d0));
+      var bl = (h.blocks || []).map(function (b) { return b.block; }).filter(function (b) { return mine.indexOf(b) >= 0; }); if (!bl.length) return;
+      (ins.products || []).forEach(function (ip) {
+        var p = P[ip.prod]; if (!p) return;
+        (h.products || []).forEach(function (hp) {
+          var q = P[hp.prod]; if (!q) return;
+          rules.forEach(function (r) {
+            if (gap >= r.days) return;
+            if (!((C.mixMatch(r.a, p, L) && C.mixMatch(r.b, q, L)) || (C.mixMatch(r.b, p, L) && C.mixMatch(r.a, q, L)))) return;
+            out.push({ r: r, p: p, q: q, other: h['Instruction no.'] || h['Instruction ID'], date: d, gap: gap, blocks: bl, status: h.Status });
+          });
+        });
+      });
+    });
+    return out;
+  };
+
+  C.warnings = function (ins, L, lines, stock, today, hist) {
     var W = [], add = function (lv, t) { if (!W.some(function (w) { return w.text === t; })) W.push({ level: lv, text: t }); };
     var cal = C.calOf(ins, L);
     var B = {}; (L.blocks || []).forEach(function (b) { B[b.code] = b; });
@@ -287,6 +338,15 @@
       });
       var by = {}; Object.keys(hit).forEach(function (k) { var h = hit[k]; (by[h.rank] = by[h.rank] || []).push(h.who + ' → ' + h.blocks.join(', ')); });
       Object.keys(by).sort().reverse().forEach(function (rk) { add(LV[rk], p.name + ' (' + ais.join(' + ') + '): ' + TXT[rk] + ' for ' + by[rk].join('; ') + '.'); });
+    });
+    // mixing rules: same tank, and too close to another spray on the same block (red flag, does not block issuing)
+    var MLV = { 'Do not mix': 'red', 'Jar test first': 'warn', 'Mixing note': 'info' };
+    C.mixHits(ins, L).forEach(function (h) {
+      var t = h.r.rule === 'Do not mix' ? 'DO NOT MIX: ' : h.r.rule === 'Jar test first' ? 'Jar test first: ' : 'Mixing note: ';
+      add(MLV[h.r.rule] || 'warn', t + h.p.name + ' + ' + h.q.name + (h.r.text ? ' – ' + h.r.text : '') + ' (rule ' + h.r.id + ')');
+    });
+    C.mixGaps(ins, L, hist).forEach(function (g) {
+      add(g.status === 'Draft' ? 'warn' : 'red', 'TOO CLOSE: ' + g.p.name + ' and ' + g.q.name + ' must be ' + g.r.days + ' days apart on the same block – ' + g.other + ' (' + (g.status === 'Done' ? 'sprayed' : g.status === 'Issued' ? 'issued for' : 'draft for') + ' ' + fmt(g.date) + ') is ' + g.gap + ' day' + (g.gap === 1 ? '' : 's') + ' away on ' + g.blocks.join(', ') + '.' + (g.r.text ? ' ' + g.r.text : '') + ' (rule ' + g.r.id + ')');
     });
     // stock
     if (stock) {

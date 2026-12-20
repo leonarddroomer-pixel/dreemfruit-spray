@@ -71,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v26';
+var VERSION = 'spray-v27';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -142,7 +142,7 @@ var App = {
     [].forEach.call(document.querySelectorAll('nav button'), function (b) { b.className = b.id === 'nv-' + v ? 'on' : ''; });
     if (!App.L && v !== 'more') { $('main').innerHTML = '<div class="card">Loading the lists for the first time – this needs signal…</div>'; return; }
     window.scrollTo(0, 0);
-    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, records: V.records, register: V.register, paid: V.paid, prog: V.prog, deliv: V.deliv, calset: V.calset, calupd: V.calupd, recv: V.recv, more: V.more })[v](arg);
+    ({ today: V.today, new: V.newIns, edit: V.edit, sheet: V.sheet, accept: V.accept, acc: V.acc, calib: V.calib, catch: V.catchT, speed: V.speedT, nozzles: V.nozzles, stock: V.stock, count: V.countRun, countItem: V.countItem, quotes: V.quotes, markets: V.markets, trv: V.trv, costs: V.costs, records: V.records, register: V.register, paid: V.paid, prog: V.prog, deliv: V.deliv, calset: V.calset, calupd: V.calupd, recv: V.recv, mixrules: V.mixrules, more: V.more })[v](arg);
     App.status();
   },
   /* send waiting records, then refresh lists and data */
@@ -297,7 +297,7 @@ V.editor = function () {
   h += '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" style="width:auto"' + (E.weatherTick ? ' checked' : '') + ' onchange="E.weatherTick=this.checked"> Fill wind, temperature and rain from the weather station (driver does not write them)</label>';
   h += '<label>Notes</label><textarea onchange="E.notes=this.value">' + esc(E.notes) + '</textarea></div>';
   // calculation
-  var lines = SprayCalc.lines(E, L), mix = SprayCalc.mix(E, L, lines), W = SprayCalc.warnings(E, L, lines, (App.D || {}).stock, today());
+  var lines = SprayCalc.lines(E, L), mix = SprayCalc.mix(E, L, lines), W = SprayCalc.warnings(E, L, lines, (App.D || {}).stock, today(), (App.D || {}).instructions);
   h += '<div class="card"><h2>Calculation</h2>' + V.calcHtml(lines, mix) + '<h3>Checks</h3>' + (W.length ? W.map(function (w) { return '<div class="w ' + w.level + '">' + (w.level === 'gap' ? '<b>GLOBALG.A.P.:</b> ' : '') + esc(w.text) + '</div>'; }).join('') : '<div class="w info">No warnings.</div>') + '</div>';
   var stop = W.some(function (w) { return w.level === 'stop'; });
   h += '<div class="card noprint"><div class="bar" style="margin:0">' +
@@ -459,6 +459,8 @@ V.sheet = function (id) {
   h += '<h3>Tank mix – in this order</h3><p><b>' + n(mix.water, 0) + ' L water</b> = ' + (mix.full != null ? mix.full + ' full tank' + (mix.full === 1 ? '' : 's') + ' of ' + n(mix.tank, 0) + ' L' + (mix.last ? ' + last tank of ' + n(mix.last, 0) + ' L' : '') : 'tank size unknown') + '</p>' +
     '<p class="small">Fill the tank half with clean water and start the agitator. Add the products one by one in this order, then top up with water.</p><div class="tw"><table><tr><th>#</th><th>Product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th></tr>' +
     mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(m.name) + '</b></td><td class="n"><b>' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</b></td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td></tr>'; }).join('') + '</table></div>';
+  var mh = SprayCalc.mixHits(ins, L);
+  if (mh.length) h += '<div style="border:2px solid #8a1c14;padding:6px 8px;margin:6px 0"><b>Mixing rules for this tank</b>' + mh.map(function (x) { return '<div>' + (x.r.rule === 'Do not mix' ? '<b style="color:#8a1c14">DO NOT MIX</b> ' : x.r.rule === 'Jar test first' ? '<b>Jar test first:</b> ' : '') + esc(x.p.name + ' + ' + x.q.name + (x.r.text ? ' – ' + x.r.text : '')) + '</div>'; }).join('') + '</div>';
   h += '<h3>Products, target and safety</h3><div class="tw"><table><tr><th>Product</th><th>Active ingredient</th><th>Dose</th><th>Target</th><th>Withholding (days)</th><th>Re-entry</th></tr>' +
     ins.products.map(function (p) { var x = P[p.prod] || {}, ai = ((L.actives || {})[p.prod] || []).map(function (a) { return esc(a.ai) + (a.conc ? ' ' + esc(a.conc) + ' ' + esc(a.cunit) : ''); }).join(' + ') || esc(x.ai || '');
       var l = lines.filter(function (q) { return q.prod === p.prod; })[0];
@@ -1468,9 +1470,50 @@ V.catchTimer = function () {
 V.more = function () {
   var q = Store.get('outbox', []), bad = Store.get('failed', []);
   $('main').innerHTML = '<div class="card"><h2>' + esc(App.session.name) + '</h2><p class="small">' + esc(App.session.role) + ' · app ' + VERSION + (App.L ? ' · lists ' + esc(App.L.at) : '') + '</p>' +
+    '<div class="bar"><button class="btn" onclick="App.show(\'mixrules\')">Mixing rules</button></div>' +
     '<div class="bar"><button class="btn" onclick="App.sync(true)">Send now and refresh</button><button class="btn" onclick="V.update()">Update the app</button><button class="btn red" onclick="App.logout()">Sign out</button></div></div>' +
     '<div class="card"><h2>Waiting to be sent (' + q.length + ')</h2>' + (q.map(function (i) { return '<div>' + esc(i.label || i.action) + ' <span class="small">' + esc(i.at.slice(0, 16).replace('T', ' ')) + '</span></div>'; }).join('') || '<div class="empty">Nothing waiting.</div>') + '</div>' +
     (bad.length ? '<div class="card"><h2>Not saved (' + bad.length + ')</h2>' + bad.map(function (b) { return '<div class="w stop">' + esc((b.it.label || b.it.action) + ': ' + b.err) + '</div>'; }).join('') + '<div class="bar"><button class="btn" onclick="V.retry()">Try these again</button><button class="btn red" onclick="if(confirm(\'Delete these?\')){Store.set(\'failed\',[]);V.more()}">Delete</button></div></div>' : '');
+};
+/* Mixing rules: products (or groups) that may not share a tank, or must be days apart on a block. Home: Master Data – Suppliers & Materials › Mixing Rules. */
+V.mixrules = function () {
+  var L = App.L, M = L.mix || { rules: [], groups: {} }, t = today(), can = App.can('mixedit'), F = V._mr = V._mr || { a: '', b: '', rule: 'Do not mix', days: '', text: '', source: '', old: false };
+  var cur = M.rules.filter(function (r) { return !r.to || r.to >= t; }), old = M.rules.filter(function (r) { return r.to && r.to < t; });
+  var hits = function (side) { return L.prods.filter(function (p) { return SprayCalc.mixMatch(side, p, L); }).map(function (p) { return p.name; }); };
+  var card = function (r) {
+    var ha = hits(r.a), hb = hits(r.b);
+    return '<div class="it"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><b>' + esc(r.a + '  ×  ' + r.b) + '</b><span>' + esc(r.rule) + (r.days > 0 ? ' · ' + r.days + ' days apart' : '') + '</span></div>' +
+      (r.text ? '<div>' + esc(r.text) + '</div>' : '') +
+      '<div class="small">' + esc(r.id) + (r.source ? ' · ' + esc(r.source) : '') + ' · from ' + (r.from ? dmy(r.from) : '–') + (r.to ? ' to ' + dmy(r.to) : '') + '</div>' +
+      '<div class="small">A = ' + esc(ha.join(', ') || 'no product yet') + '<br>B = ' + esc(hb.join(', ') || 'no product yet') + '</div>' +
+      (can && (!r.to || r.to >= t) ? '<div class="bar" style="margin:6px 0 0"><button class="btn" onclick="V.mixEnd(\'' + esc(r.id) + '\')">End this rule</button></div>' : '') + '</div>';
+  };
+  var h = '<div class="card"><h2>Mixing rules</h2><p class="small">Products that may not go in the same tank, need a jar test, or must be some days apart on the same block. The + Instruction checks show a red flag; the spray sheet prints the rule for the driver. A side can be a product, or a group word that matches a product\'s name, type or active ingredient (Oil, Sulphur, Copper, Urea, Insecticide…). The rules live on Master Data – Suppliers & Materials › Mixing Rules.</p>' +
+    '<div class="list">' + (cur.map(card).join('') || '<div class="empty">No rules yet.</div>') + '</div></div>';
+  if (can) {
+    var a = F.a ? hits(F.a) : [], b = F.b ? hits(F.b) : [];
+    h += '<div class="card"><h2>Add a rule</h2><datalist id="mrl">' + L.prods.map(function (p) { return '<option value="' + esc(p.name) + '">'; }).join('') + ['Oil', 'Sulphur', 'Copper', 'Urea', 'Insecticide', 'Fungicide', 'Herbicide', 'Foliar feed'].map(function (g) { return '<option value="' + g + '">'; }).join('') + '</datalist>' +
+      '<div class="row"><div><label title="A product, or a group word">Product or group A</label><input list="mrl" value="' + esc(F.a) + '" onchange="V._mr.a=this.value;V.mixrules()"><div class="small">' + (F.a ? esc(a.length ? 'Matches: ' + a.join(', ') : 'Matches no product yet') : '') + '</div></div>' +
+      '<div><label>Product or group B</label><input list="mrl" value="' + esc(F.b) + '" onchange="V._mr.b=this.value;V.mixrules()"><div class="small">' + (F.b ? esc(b.length ? 'Matches: ' + b.join(', ') : 'Matches no product yet') : '') + '</div></div></div>' +
+      '<div class="row"><div><label>Rule</label><select onchange="V._mr.rule=this.value">' + ['Do not mix', 'Jar test first', 'Mixing note'].map(function (x) { return '<option' + (F.rule === x ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+      '<div><label title="Not on the same block within this many days, even in different tanks. Blank = same tank only.">Days apart on the same block (blank = same tank only)</label><input type="number" min="0" value="' + esc(F.days) + '" onchange="V._mr.days=this.value"></div></div>' +
+      '<label>What to tell the driver / why</label><input value="' + esc(F.text) + '" onchange="V._mr.text=this.value">' +
+      '<label>Source (label, consultant…)</label><input value="' + esc(F.source) + '" onchange="V._mr.source=this.value">' +
+      '<div class="bar"><button class="btn pri" onclick="V.mixSave()">Save rule</button></div></div>';
+  }
+  h += '<div class="card"><h2 onclick="V._mr.old=!V._mr.old;V.mixrules()" style="cursor:pointer">' + (F.old ? '▾' : '▸') + ' Ended rules (' + old.length + ')</h2>' + (F.old ? '<div class="list">' + old.map(card).join('') + '</div>' : '') + '</div>';
+  $('main').innerHTML = h;
+};
+V.mixSave = function () {
+  var F = V._mr; if (!String(F.a).trim() || !String(F.b).trim()) return toast('Fill in both A and B.');
+  Store.call('mixrule', { mr: { a: F.a, b: F.b, rule: F.rule, days: F.days === '' ? null : Number(F.days), text: F.text, source: F.source } })
+    .then(function (r) { toast('Saved ' + r.id + '.'); V._mr = null; return App.sync(true); }).then(function () { V.mixrules(); })
+    .catch(function (e) { toast('Not saved: ' + (e.message || e) + ' (needs signal).'); });
+};
+V.mixEnd = function (id) {
+  if (!confirm('End rule ' + id + ' from today? It stays on the sheet as history.')) return;
+  Store.call('mixrule', { mr: { end: id } }).then(function () { toast('Rule ' + id + ' ended.'); return App.sync(true); }).then(function () { V.mixrules(); })
+    .catch(function (e) { toast('Not saved: ' + (e.message || e) + ' (needs signal).'); });
 };
 V.retry = function () { var bad = Store.get('failed', []), q = Store.get('outbox', []); bad.forEach(function (b) { q.push(b.it); }); Store.set('outbox', q); Store.set('failed', []); App.sync(true).then(V.more); };
 V.update = function () { if (window.caches) caches.keys().then(function (k) { return Promise.all(k.filter(function (x) { return x.indexOf('dfspray-') === 0; }).map(function (x) { return caches.delete(x); })); }).then(function () { location.reload(); }); else location.reload(); };
