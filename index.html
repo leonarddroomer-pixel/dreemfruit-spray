@@ -71,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v27';
+var VERSION = 'spray-v28';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -1067,12 +1067,41 @@ V.costs = function () {
 };
 
 /* ---- tree row volume ---- */
+/* TRV dilute factor per crop (L per m³ canopy; Leonard's "× 938" = 0.0938). Home: Master Data – Farm › Crops G.
+   V._fac holds a what-if value per crop; the screens preview with it, Save writes it as the farm's factor. */
+V.facCrops = function () { return (App.L.crops || []).filter(function (c) { return !/vine/i.test(c.model || '') && (c.factor > 0 || App.L.blocks.some(function (b) { return b.crop === c.code && b.trv; })); }); };
+V.facNow = function (crop) { var c = (App.L.crops || []).filter(function (x) { return x.code === crop; })[0]; var w = (V._fac || {})[crop]; return w > 0 ? w : c && c.factor > 0 ? c.factor : null; };
+V.facRead = function (v) { var f = Number(String(v).replace(',', '.')); if (f > 1) f = f / 10000; return f > 0 ? Math.round(f * 10000) / 10000 : null; };
+/** Blocks with their dilute worked out again from TRV × the what-if factor (only where a what-if is set). */
+V.facBlocks = function () {
+  var W = V._fac || {};
+  return App.L.blocks.map(function (b) {
+    var c = (App.L.crops || []).filter(function (x) { return x.code === b.crop; })[0], w = W[b.crop];
+    if (!(w > 0) || !c || !(b.trv > 0) || w === c.factor) return b;
+    return Object.assign({}, b, { dilute: Math.round(b.trv * w / 10) * 10, dFactor: w, facWhatIf: true });
+  });
+};
+V.facCard = function (redraw) {
+  var cs = V.facCrops(), can = App.can('caledit'); if (!cs.length) return '';
+  return '<div class="card"><h2>Dilute factor (L per m³ of canopy)</h2><p class="small">Dilute L/ha = TRV × this factor, rounded to 10 L (never below the minimum dilute). Your "× 938" is 0.0938 – you can type either. Change it to see the effect here; <b>Save</b> makes it the farm\'s factor for new sprays (issued sprays keep their strength).</p>' +
+    cs.map(function (c) {
+      var w = (V._fac || {})[c.code], cur = c.factor, shown = w > 0 ? w : cur;
+      return '<div class="row" style="align-items:flex-end"><div title="Litres of spray per m³ of canopy for ' + esc(c.name) + '. 0.0938 = your 938."><label>' + esc(c.name) + ' <span class="small">(saved: ' + (cur ? n(cur, 4) : 'none') + ')</span></label><input type="text" inputmode="decimal" value="' + esc(shown != null ? String(shown) : '') + '" onchange="V._fac=V._fac||{};V._fac[\'' + esc(c.code) + '\']=V.facRead(this.value);' + redraw + '()"></div>' +
+        '<div style="flex:0 0 auto">' + (w > 0 && w !== cur ? '<span class="w warn" style="display:inline-block;margin:0 6px 0 0">Trying ' + n(w, 4) + '</span>' + (can ? '<button class="btn pri" onclick="V.facSave(\'' + esc(c.code) + '\',\'' + redraw + '\')">Save</button> ' : '') + '<button class="btn" onclick="delete V._fac[\'' + esc(c.code) + '\'];' + redraw + '()">Undo</button>' : '') + '</div></div>';
+    }).join('') + (can ? '' : '<p class="small">Only Owner and Office can save a new factor.</p>') + '</div>';
+};
+V.facSave = function (crop, redraw) {
+  var f = (V._fac || {})[crop]; if (!(f > 0)) return;
+  if (!confirm('Make ' + f + ' L/m³ the TRV factor for ' + crop + '? New sprays will use the new dilute volumes.')) return;
+  Store.call('trvfactor', { tf: { crop: crop, factor: f } }).then(function (r) { toast(crop + ' factor saved: ' + r.factor + '. Refreshing…'); delete V._fac[crop]; return App.sync(true); })
+    .then(function () { V[redraw.replace('V.', '')](); }).catch(function (e) { toast('Not saved: ' + (e.message || e) + ' (needs signal).'); });
+};
 V.trv = function () {
   var L = App.L, T = V._trv = V._trv || { block: '', date: today(), stage: '', height: '', skirt: '0', width: '', notes: '' };
   var cals = {}; L.cals.forEach(function (c) { cals[c.code] = c; });
-  var bl = L.blocks.filter(function (b) { return b.ha; });
+  var bl = V.facBlocks().filter(function (b) { return b.ha; });
   var fac = function (b) { if (b.dFactor) return b.dFactor; var o = bl.filter(function (x) { return x.crop === b.crop && x.dFactor; })[0]; return o ? o.dFactor : null; };
-  var h = '<div class="card"><h2>Tree row volume (TRV)</h2><p class="small">TRV m³/ha = (tree height − skirt height) × canopy width × 10 000 ÷ row width. Dilute volume = TRV × the crop\'s factor (L per m³). The spray instruction makes the mix stronger by dilute ÷ sprayer L/ha (e.g. 1 500 ÷ 500 = ×3). Measure at the start of the season and again when the canopy has grown.</p>' +
+  var h = '<div class="card"><h2>Tree row volume (TRV)</h2><p class="small">TRV m³/ha = (tree height − skirt height) × canopy width × 10 000 ÷ row width. Dilute volume = TRV × the crop\'s factor (L per m³). The spray instruction makes the mix stronger by dilute ÷ sprayer L/ha (e.g. 1 500 ÷ 500 = ×3). Measure at the start of the season and again when the canopy has grown.</p></div>' + V.facCard('V.trv') + '<div class="card">' +
     '<div class="tw"><table><tr><th>Block</th><th>Cultivar</th><th>Measured</th><th class="n">Height − skirt × width (m)</th><th class="n">Row (m)</th><th>Speed km/h</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha</th><th class="n">Sprayer L/ha</th><th class="n">Strength</th></tr>' +
     bl.map(function (b) { var c = cals[b.defCal], w = SprayCalc.water(b, c), dl = SprayCalc.dil(b, L, c), f = dl && w && dl / w > ((L.settings || {}).concAbove || 1.05) ? Math.round(dl / w * 100) / 100 : null;
       return '<tr><td><b>' + esc(b.code) + '</b></td><td>' + esc(b.cultivar) + '</td><td>' + (b.trvDate ? dmy(b.trvDate) + (b.trvStage ? '<div class="small">' + esc(b.trvStage) + '</div>' : '') + (/TEST/i.test(b.trvNote || '') ? '<div class="small" style="color:#b3261e">test value</div>' : '') : '<b style="color:#b3261e">not measured</b>') + '</td><td class="n">' + (b.trvH ? n(b.trvH) + ' − ' + n(b.trvSkirt) + ' × ' + n(b.trvW) : '–') + '</td><td class="n">' + n(b.row) + '</td><td>' + V.speedCell(b) + '</td><td class="n">' + n(b.trv, 0) + '</td><td class="n">' + n(dl, 0) + (dl && dl !== b.dilute ? '<div class="small">min (TRV ' + n(b.dilute, 0) + ')</div>' : '') + '</td><td class="n">' + n(w, 0) + '</td><td class="n"><b>' + (f ? '×' + n(f) : dl && w ? '×1' : '–') + '</b></td></tr>'; }).join('') + '</table></div></div>';
@@ -1181,7 +1210,7 @@ var DC = {
   },
   jobs: function (S) {
     var L = App.L, mn = L.settings.minDil || 1500, J = [];
-    L.blocks.forEach(function (b) {
+    V.facBlocks().forEach(function (b) {
       if (!(b.row > 0) || !(b.speed > 0) || !(b.ha > 0)) return;
       var crop = (L.crops || []).filter(function (c) { return c.code === b.crop; })[0] || {}; if (/vine/i.test(crop.model || '')) return; // vines: own model, not this screen yet
       if (S.mode === 'trv') { var dil = Math.max(b.dilute || 0, mn); J.push({ blk: b.code, v: b.speed, w: b.row, dil: dil, noTrv: !b.dilute, tgt: dil / S.tx, h: b.trvH }); }
@@ -1244,6 +1273,7 @@ V.deliv = function () {
     '<div class="row">' + inp('nps', 'Open nozzles per side') + inp('top', 'Top nozzles per side') + '<div title="' + esc(HELP.drops) + '">' + hl('drops', 'Droplet classes allowed') + '<input value="' + esc(S.drops.join(', ')) + '" onchange="V._dc.drops=this.value.toUpperCase().split(/\\s*,\\s*/);V.deliv()">' + hd('drops') + '</div></div>' +
     '<label title="' + esc(HELP.swivel) + '" style="display:flex;gap:8px;align-items:center;cursor:help"><input type="checkbox" style="width:auto"' + (S.swivel ? ' checked' : '') + ' onchange="V._dc.swivel=this.checked;V.deliv()"> Allow swivel to the 2nd nozzle (last resort, fewest positions)</label>' +
     '<div class="bar"><button class="btn' + (S.tab === 'find' ? ' pri' : '') + '" onclick="V._dc.tab=\'find\';V.deliv()">Find nozzle sets</button><button class="btn' + (S.tab === 'mine' ? ' pri' : '') + '" onclick="V._dc.tab=\'mine\';V.deliv()">My nozzles</button><button class="btn" onclick="print()">🖨 Print</button></div></div>';
+  if (S.mode === 'trv') h += V.facCard('V.deliv');
   $('main').innerHTML = h + '<div id="dcout" class="card">Working it out…</div>';
   setTimeout(function () { $('dcout').outerHTML = S.tab === 'find' ? V.delivFind(S, Z) : V.delivMine(S, Z); }, 30);
 };
