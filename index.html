@@ -71,7 +71,7 @@ td.n,th.n{text-align:right}
 <script src="ppe.js"></script>
 <script>
 /* dreemFRUIT spray app. All data access goes through Store (one place to swap Sheets for another backend later). */
-var VERSION = 'spray-v28';
+var VERSION = 'spray-v29';
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t, ms) { var e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e._t); e._t = setTimeout(function () { e.style.display = 'none'; }, ms || 4000); }
@@ -410,6 +410,8 @@ function ppeHtml(txt, size) {
   return L.map(function (k) { return '<span style="display:inline-block;text-align:center;margin:0 4px 4px 0;width:' + (size + 8) + 'px;font-size:10px;line-height:1.1"><img src="' + I[k[0]] + '" width="' + size + '" height="' + size + '" alt="' + k[2] + '"><br>' + k[2] + '</span>'; }).join('');
 }
 V.sheet = function (id) {
+  // One landscape A4 page (Leonard, 29 Dec 2026 – modelled on the farm's old instruction): header, settings box, mixture table
+  // (¼ ½ ¾ / per / last tank), blocks with the driver's fill-in columns, one safety line, PPE, signatures. No costs.
   var o = App.instr(id); if (!o) return toast('Sync first – instruction not on this phone yet.');
   var L = App.L, P = {}; L.prods.forEach(function (p) { P[p.code] = p; });
   var ins = { frozen: { cal: o['Calibration code'], out: o['Cal output at issue (L/min)'], speed: o['Cal speed at issue (km/h)'], pressure: o['Cal pressure at issue (bar)'], swath: o['Cal swath at issue (m)'] }, cal: o['Calibration code'], planned: o['Planned date'], tankX: o['Tank X'], blocks: o.blocks.map(function (b) { return { block: b.block, ha: b.ha, water: b.water }; }), products: o.products.map(function (p) { return { prod: p.prod, dose: p.dose, basis: p.basis, unit: p.unit, pest: p.pest, asApplied: p.asApplied === 'Yes' }; }) };
@@ -421,77 +423,64 @@ V.sheet = function (id) {
   var reentry = Math.max.apply(null, ins.products.map(function (p) { return (P[p.prod] || {}).reentry || 0; }));
   var station = o['Weather on sheet (Yes = from station)'] === 'Yes', planned = o['Planned date'];
   var allPpe = ins.products.map(function (p) { return (P[p.prod] || {}).ppe || ''; }).join(', ');
-  var op = pp(o['Operator']), opWarn = op && op.trainedTo && op.trainedTo < (planned || today()) ? ' <b style="color:#b3261e">– spray training expired ' + dmy(op.trainedTo) + '</b>' : '';
-  var calWarn = cal.due && cal.due < (planned || today()) ? ' <b style="color:#b3261e">– calibration test overdue</b>' : '';
-  var row = function (k, v) { return '<tr><th style="width:34%">' + k + '</th><td>' + v + '</td></tr>'; };
+  var rec = pp(o['Recommended by (person code)']), op = pp(o['Operator']);
+  var X = SprayCalc.tankX(ins, L), tank = mix.tank || cal.tank, seen = {}, wb = lines.filter(function (l) { if (seen[l.block] ) return false; seen[l.block] = 1; return true; });
+  var lha = wb.length ? Math.round(wb.reduce(function (s, l) { return s + (l.water || 0) * (l.ha || 0); }, 0) / Math.max(wb.reduce(function (s, l) { return s + (l.ha || 0); }, 0), 1e-9)) : null;
+  var crops = {}; wb.forEach(function (l) { var b = B[l.block]; if (b) crops[((L.crops || []).filter(function (c) { return c.code === b.crop; })[0] || {}).name || b.crop] = 1; });
+  var warn = [];
+  if (op && op.trainedTo && op.trainedTo < (planned || today())) warn.push('Driver\'s spray training expired ' + dmy(op.trainedTo));
+  if (cal.due && cal.due < (planned || today())) warn.push('Calibration test overdue');
+  var cell = function (k, v, big) { return '<td class="k">' + k + '</td><td class="v' + (big ? ' big' : '') + '">' + v + '</td>'; };
+  var nozz = '';
+  if (cal.nozzles && cal.nozzles.length) { var sides = {}; cal.nozzles.forEach(function (z) { (sides[z.side] = sides[z.side] || []).push(z); });
+    nozz = Object.keys(sides).map(function (s) { return '<b>' + esc(s) + ':</b> ' + sides[s].map(function (z) { return esc(z.pos) + ' ' + esc(String(z.nozzle).replace(/^ATR\s*/i, '')) + (z.open ? '' : ' <b>CLOSED</b>'); }).join(' · '); }).join(' &nbsp; '); }
+  var css = '<style>#sheetcard .ss{font:11px Arial,sans-serif;color:#111}#sheetcard .ss table{width:100%;border-collapse:collapse;margin:0}#sheetcard .ss td,#sheetcard .ss th{padding:2px 4px;border:0;text-align:left;vertical-align:top}' +
+    '#sheetcard .ss .box{border:1px solid #444;margin:4px 0}#sheetcard .ss .box th{border-bottom:1px solid #444;font-size:10px;background:#f2f2f2}#sheetcard .ss .box tr+tr td{border-top:1px solid #ddd}#sheetcard .ss .n{text-align:right;white-space:nowrap}#sheetcard .ss .k{color:#444;width:1%;white-space:nowrap}#sheetcard .ss .v{font-weight:600;padding-right:14px}#sheetcard .ss .big{font-size:14px}' +
+    '#sheetcard .ss .bl{display:inline-block;border-bottom:1px solid #444;min-width:46px;height:14px}#sheetcard .ss .hd{display:flex;justify-content:space-between;gap:10px}#sheetcard .ss h2{font-size:15px;margin:0}#sheetcard .ss .small{font-size:9.5px;color:#444}' +
+    '#sheetcard .ss .sig td{padding-top:26px;width:25%}#sheetcard .ss .sig span{display:block;border-top:1px solid #444;width:85%;font-size:10px;padding-top:2px}' +
+    '@page sheet{size:A4 landscape;margin:8mm}@media print{#sheetcard{page:sheet}}</style>';
   var h = '<div class="card" id="sheetcard"><div class="bar noprint" style="margin:0 0 10px"><button class="btn pri" id="pdfbtn" onclick="V.pdf(\'' + esc(o['Instruction no.']) + '\')">📄 PDF – print or WhatsApp</button><button class="btn" onclick="window.print()">🖨 Print here</button>' +
     (o.Status !== 'Done' && App.can('issue') ? '<button class="btn" onclick="V._editIssued=true;App.show(\'edit\',\'' + esc(id) + '\')">Edit</button>' : '') +
-    (o.Status === 'Issued' && App.can('accept') ? '<button class="btn" onclick="App.show(\'acc\',\'' + esc(id) + '\')">Accept signed sheet</button>' : '') + '</div>' +
-    '<h2>SPRAY INSTRUCTION ' + esc(o['Instruction no.']) + ' <span class="pill ' + esc(o.Status) + '">' + esc(o.Status) + '</span></h2>' +
-    (o.products.length && o.products.every(function (p) { return p.rec === 'Costing only'; }) ? '<p style="margin:2px 0 8px"><b>Costing record only</b> – not on the GLOBALG.A.P. spray records.</p>' : '') +
-    '<p class="small">dreemFRUIT · RDT Management (Pty) Ltd · Rouzelle, Breërivier · GGN 4050373677596 · PUC H2679</p>' +
-    '<table>' + row('Planned date', dmy(planned)) + row('Growth stage', esc(o['Growth stage'] || '–')) +
-    row('Recommended by', esc(person(o['Recommended by (person code)'])) + (pp(o['Recommended by (person code)']) && pp(o['Recommended by (person code)']).qual ? ' <span class="small">(' + esc(pp(o['Recommended by (person code)']).qual) + ')</span>' : '')) +
-    row('Issued by', esc(person(o['Issued by'])) + ' · ' + dmy(o['Issue date'])) +
-    row('Driver (operator)', (o['Operator'] ? esc(person(o['Operator'])) + opWarn : '______________________')) + '</table>' +
-    '<h3>Tractor and sprayer settings</h3><table>' +
-    row('Tractor', esc(cal.tractor || '') + (cal.tractorName ? ' – ' + esc(cal.tractorName) : '')) +
-    row('Sprayer', esc(cal.sprayer || '') + (cal.sprayerName ? ' – ' + esc(cal.sprayerName) : '') + (cal.tank ? ' · tank ' + n(cal.tank, 0) + ' L' : '')) +
-    row('Calibration', (cal.name ? '<b>' + esc(cal.name) + '</b>' + (V.calVer(cal.code) > 1 ? ' v' + V.calVer(cal.code) : '') + ' <span class="small">(' + esc(cal.code) + ')</span>' : esc(cal.code || '')) + ' · last test ' + dmy(cal.last) + (cal.lastResult ? ' (' + esc(cal.lastResult) + ')' : '') + calWarn) +
-    row('<b>Gear</b>', '<b>' + esc(cal.gear || '–') + '</b>') + row('<b>Engine RPM</b>', '<b>' + esc(cal.rpm || '–') + '</b>') +
-    row('<b>Pressure</b>', '<b>' + esc(cal.pressure || '–') + ' bar</b>') + row('<b>Speed</b>', '<b>' + n(cal.speed) + ' km/h</b>') + V.patternRow(cal, row) +
-    row('Nozzles', esc(cal.nozzleType || '–') + (cal.nozzlesOpen ? ' · ' + esc(cal.nozzlesOpen) + ' open' : '') + (cal.out ? ' · output ' + n(cal.out) + ' L/min' : '')) + '</table>';
-  if (cal.nozzles && cal.nozzles.length) {
-    var sides = {}; cal.nozzles.forEach(function (z) { (sides[z.side] = sides[z.side] || []).push(z); });
-    h += '<table><tr><th>Side</th><th>Nozzles from the top (position · nozzle · open)</th></tr>' + Object.keys(sides).map(function (s) { return '<tr><td>' + esc(s) + '</td><td>' + sides[s].map(function (z) { return esc(z.pos) + ' ' + esc(z.nozzle) + (z.open ? '' : ' <b>CLOSED</b>'); }).join(' · ') + '</td></tr>'; }).join('') + '</table>';
-  }
-  // blocks with water and safe-to-harvest per block
-  var seen = {}, wb = lines.filter(function (l) { if (seen[l.block]) return false; seen[l.block] = 1; return true; });
-  var maxDays = Math.max.apply(null, ins.products.map(function (p) { return (P[p.prod] || {}).days || 0; }));
-  h += '<h3>Blocks</h3><div class="tw"><table><tr><th>Block</th><th>Cultivar</th><th class="n">ha</th><th class="n">Water L/ha</th><th class="n">Water L</th><th>Safe to harvest from</th></tr>' +
-    wb.map(function (l) { var b = B[l.block] || {}, st = (L.settings || {}).shortTree; return '<tr><td><b>' + esc(l.block) + '</b>' + (st && b.trvH && b.trvH < st ? '<div class="small"><b>Trees ' + n(b.trvH, 1) + ' m – close the top nozzles if spraying over the trees; write below which you closed.</b></div>' : '') + '</td><td>' + esc(b.cultivar || '') + '</td><td class="n">' + n(l.ha, 3) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + n(l.waterTotal, 0) + '</td><td>' + (planned && maxDays ? dmy(SprayCalc.addDays(planned, maxDays)) + ' <span class="small">(if sprayed ' + dmy(planned) + ')</span>' : '–') + '</td></tr>'; }).join('') + '</table></div>';
-  // strength from tree row volume (TRV): one tank strength for all blocks, each block checked against its own need
-  var sLo = (L.settings || {}).strLo || 85, sHi = (L.settings || {}).strHi || 115, X = SprayCalc.tankX(ins, L);
-  h += '<h3>Strength of the mix – tree row volume (TRV)</h3><p><b>Tank strength ×' + n(X, 2) + '</b> for all the blocks below (dose per 100 L × ' + n(X, 2) + ').</p><div class="tw"><table><tr><th>Block</th><th class="n">TRV m³/ha</th><th class="n">Dilute L/ha (TRV)</th><th class="n">Sprayer L/ha</th><th class="n">Needs</th><th class="n">Gets</th><th>TRV measured</th></tr>' +
-    wb.map(function (l) { var b = B[l.block] || {}, bad = l.pct != null && (l.pct < sLo || l.pct > sHi);
-      return '<tr' + (bad ? ' style="background:#fbebeb"' : '') + '><td><b>' + esc(l.block) + '</b></td><td class="n">' + n(b.trv, 0) + '</td><td class="n">' + n(l.dilute, 0) + (l.dilRaised ? '<div class="small">min (TRV ' + (l.dilTrv ? n(l.dilTrv, 0) : '–') + ')</div>' : '') + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + (l.need ? '×' + n(l.need, 2) : '–') + '</td><td class="n"' + (bad ? ' style="color:#b3261e;font-weight:700"' : '') + '>' + (l.pct != null ? l.pct + '%' + (bad ? (l.pct < sLo ? ' TOO WEAK' : ' TOO STRONG') : '') : '–') + '</td><td>' + (b.trvDate ? dmy(b.trvDate) + (b.trvStage ? ' · ' + esc(b.trvStage) : '') : '<b style="color:#b3261e">not measured</b>') + '</td></tr>'; }).join('') + '</table></div>' +
-    '<p class="small">Dilute volume = TRV × 0.0938, never less than ' + n((L.settings || {}).minDil || 1500, 0) + ' L/ha. Aim: ×' + ((L.settings || {}).tLo || 3) + '–' + ((L.settings || {}).tHi || 4) + ' for good spray interception.</p><p class="small">The trees need the dilute volume to be wet properly. The sprayer puts out less water, so the mix is made stronger: dose per 100 L × (dilute L/ha ÷ sprayer L/ha). Example: dilute 1 500 L/ha, sprayer 500 L/ha → ×3. One tank goes on all the blocks, so a block with a small TRV gets a bit more than it needs and a big one a bit less; ' + sLo + '–' + sHi + '% of the need is allowed. The amounts below already include the strength.</p>';
-  h += '<h3>Tank mix – in this order</h3><p><b>' + n(mix.water, 0) + ' L water</b> = ' + (mix.full != null ? mix.full + ' full tank' + (mix.full === 1 ? '' : 's') + ' of ' + n(mix.tank, 0) + ' L' + (mix.last ? ' + last tank of ' + n(mix.last, 0) + ' L' : '') : 'tank size unknown') + '</p>' +
-    '<p class="small">Fill the tank half with clean water and start the agitator. Add the products one by one in this order, then top up with water.</p><div class="tw"><table><tr><th>#</th><th>Product</th><th class="n">Per full tank</th><th class="n">Last tank</th><th class="n">Total</th></tr>' +
-    mix.rows.map(function (m, i) { return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(m.name) + '</b></td><td class="n"><b>' + n(m.perFull) + ' ' + esc(m.smallUnit) + '</b></td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td></tr>'; }).join('') + '</table></div>';
-  var mh = SprayCalc.mixHits(ins, L);
-  if (mh.length) h += '<div style="border:2px solid #8a1c14;padding:6px 8px;margin:6px 0"><b>Mixing rules for this tank</b>' + mh.map(function (x) { return '<div>' + (x.r.rule === 'Do not mix' ? '<b style="color:#8a1c14">DO NOT MIX</b> ' : x.r.rule === 'Jar test first' ? '<b>Jar test first:</b> ' : '') + esc(x.p.name + ' + ' + x.q.name + (x.r.text ? ' – ' + x.r.text : '')) + '</div>'; }).join('') + '</div>';
-  h += '<h3>Products, target and safety</h3><div class="tw"><table><tr><th>Product</th><th>Active ingredient</th><th>Dose</th><th>Target</th><th>Withholding (days)</th><th>Re-entry</th></tr>' +
-    ins.products.map(function (p) { var x = P[p.prod] || {}, ai = ((L.actives || {})[p.prod] || []).map(function (a) { return esc(a.ai) + (a.conc ? ' ' + esc(a.conc) + ' ' + esc(a.cunit) : ''); }).join(' + ') || esc(x.ai || '');
-      var l = lines.filter(function (q) { return q.prod === p.prod; })[0];
-      return '<tr><td><b>' + esc(x.name || p.prod) + '</b><div class="small">Reg. no. ' + esc(x.reg || '–') + (x.form ? ' · ' + esc(x.form) : '') + '</div></td><td>' + ai + '</td><td>' + n(p.dose) + ' ' + esc(p.unit) + ' ' + esc(p.basis) + (l && l.cf && l.cf !== 1 ? '<div class="small">applied ' + n(l.dose100, 1) + ' ' + esc(p.unit) + '/100 L (×' + l.cf + ')</div>' : '') + '</td><td>' + esc(pestName(p.pest)) + '</td><td>' + (x.whLocal != null || x.whExport != null ? 'local ' + (x.whLocal != null ? x.whLocal : '–') + ' · export ' + (x.whExport != null ? x.whExport : '–') : '–') + (x.days ? '<div class="small">used: ' + x.days + '</div>' : '') + '</td><td>' + (x.reentry ? x.reentry + ' h' : 'see label') + '</td></tr>'; }).join('') + '</table></div>';
-  h += '<h3>Protective clothing – wear all of this while mixing and spraying</h3><div>' + ppeHtml(allPpe, 56) + '</div>' +
-    (ins.products.length > 1 ? '<div class="small">' + ins.products.map(function (p) { var x = P[p.prod] || {}; return esc(x.name || p.prod) + ': ' + esc(x.ppe || 'see label'); }).join(' · ') + '</div>' : '');
-  h += '<h3>Before, during and after spraying</h3><ul style="margin:4px 0 0 18px;padding:0">' +
-    '<li>Read the label of every product. The label is the law: do not change the dose, crop or target.</li>' +
-    '<li>Do not spray in wind stronger than about 15 km/h, when it is hot (above about 30 °C), or when rain is expected. Stop if spray drifts out of the block.</li>' +
-    '<li>Keep spray away from water, houses, workers and other blocks. Nobody may work in a sprayed block for ' + (reentry ? reentry + ' hours' : 'the re-entry time on the label') + ' after spraying – put up the "Sprayed – do not enter" sign.</li>' +
-    '<li>No eating, drinking or smoking while mixing or spraying. Wash hands and face before eating.</li>' +
-    '<li>Empty containers: rinse three times into the tank, puncture, and put them in the empty-container store. Wash the sprayer at the wash bay; leftover mix is sprayed out on the block, never dumped.</li>' +
-    '<li>Poisoning or spill: first aid as on the label, then call the Poisons Information Helpline <b>0861 555 777</b> and tell the foreman. Take the label to the doctor.</li></ul>';
-  if (o['Notes']) h += '<p><b>Notes:</b> ' + esc(o['Notes']) + '</p>';
-  h += '<h3>Driver fills in</h3><table>' +
-    '<tr><td style="width:50%">Date sprayed: ______________</td><td>Start time: ________ End time: ________</td></tr>' +
-    '<tr><td>Tanks used: ________</td><td>Driver name: ______________________</td></tr>' +
-    (station ? '<tr><td colspan="2">Weather: filled in from the weather station.</td></tr>' : '<tr><td>Wind (km/h): ________ Temperature (°C): ________</td><td>Rain / other: ______________</td></tr>') +
-    '<tr><td colspan="2">Blocks NOT finished (and why): ________________________________________________</td></tr>' +
-    (V.shortBlocks(ins).length ? '<tr><td colspan="2">Top nozzles closed (' + esc(V.shortBlocks(ins).join(', ')) + ' – which positions, which blocks): ______________________________</td></tr>' : '') +
-    '<tr><td colspan="2">Problems (spills, blocked nozzles, drift): ______________________________________</td></tr>' +
-    '<tr><td colspan="2" style="padding-top:22px">Driver signature: ______________________ &nbsp; Foreman signature: ______________________</td></tr></table>';
-  if (o.Status === 'Done') h += '<h3>Accepted</h3><p>Sprayed ' + dmy(o['Sprayed date']) + ' ' + esc(o['Start time'] || '') + '–' + esc(o['End time'] || '') + ' by ' + esc(person(o['Operator'])) + '. Wind ' + esc(o['Wind (km/h)'] || '–') + ' km/h, ' + esc(o['Temp (°C)'] || '–') + ' °C. Accepted by ' + esc(person(o['Accepted by'])) + ' ' + esc(o['Accepted at'] || '') + (o['Signed sheet (Drive link)'] ? ' · <a href="' + esc(o['Signed sheet (Drive link)']) + '" target="_blank">signed sheet</a>' : '') + '</p>';
-  $('main').innerHTML = h + '</div>';
+    (o.Status === 'Issued' && App.can('accept') ? '<button class="btn" onclick="App.show(\'acc\',\'' + esc(id) + '\')">Accept signed sheet</button>' : '') + '</div>' + css + '<div class="ss">' +
+    // header
+    '<div class="hd"><div><h2>SPRAY INSTRUCTION ' + esc(o['Instruction no.']) + ' <span class="pill ' + esc(o.Status) + '">' + esc(o.Status) + '</span></h2>' +
+    '<div><b>dreemFRUIT · RDT Management (Pty) Ltd</b> · Rouzelle · GGN 4050373677596 · PUC H2679' + (o.products.length && o.products.every(function (p) { return p.rec === 'Costing only'; }) ? ' · <b>COSTING RECORD ONLY</b>' : '') + '</div>' +
+    '<div>Planned date: <b>' + dmy(planned) + '</b> · Growth stage: ' + esc(o['Growth stage'] || '–') + ' · Driver: <b>' + (op ? esc(op.name) : '<span class="bl" style="min-width:140px"></span>') + '</b></div></div>' +
+    '<div style="text-align:right">Printed ' + dmy(today()) + '<br>Fruit type: ' + esc(Object.keys(crops).join(', ') || '–') + '<br>Recommended: ' + esc(rec ? rec.name : person(o['Recommended by (person code)'])) + (rec && rec.qual ? ' <span class="small">(' + esc(rec.qual) + ')</span>' : '') + '<br>Issued: ' + esc(person(o['Issued by'])) + ' ' + dmy(o['Issue date']) + '</div></div>' +
+    (warn.length ? '<div style="color:#b3261e;font-weight:700">⚠ ' + esc(warn.join(' · ')) + '</div>' : '') +
+    // settings box
+    '<table class="box"><tr><td colspan="8"><b>Calibration:</b> ' + esc(cal.name || cal.code || '–') + (cal.name ? ' <span class="small">(' + esc(cal.code) + (V.calVer(cal.code) > 1 ? ' v' + V.calVer(cal.code) : '') + ')</span>' : '') + ' · last test ' + dmy(cal.last) + (cal.lastResult ? ' ' + esc(cal.lastResult) : '') + ' &nbsp; <b>Tractor:</b> ' + esc((cal.tractor || '') + (cal.tractorName ? ' ' + cal.tractorName : '')) + ' &nbsp; <b>Sprayer:</b> ' + esc((cal.sprayer || '') + (cal.sprayerName ? ' ' + cal.sprayerName : '')) + '</td></tr>' +
+    '<tr>' + cell('Gear', esc(cal.gear || '–'), 1) + cell('RPM', esc(cal.rpm || '–'), 1) + cell('Pressure', esc(cal.pressure || '–') + ' bar', 1) + cell('Speed', n(cal.speed) + ' km/h <span class="small">(' + (cal.speed ? n(cal.speed * 1000 / 60, 1) : '–') + ' m/min)</span>', 1) + '</tr>' +
+    '<tr>' + cell('Tank', n(tank, 0) + ' L') + cell('Delivery', (lha ? n(lha, 0) : '–') + ' L/ha') + cell('Tanks/ha', tank && lha ? n(lha / tank, 2) : '–') + cell('Strength', '×' + n(X, 2) + ' <span class="small">(TRV)</span>') + '</tr>' +
+    '<tr><td colspan="8"><b>Nozzles</b> (' + esc(cal.nozzleType || '') + (cal.out ? ', ' + n(cal.out) + ' L/min' : '') + ', from the top): ' + (nozz || '–') + (function () { var t = V.patternRow(cal, function (k, v) { return v; }); return t ? ' &nbsp; ' + t : ''; })() + '</td></tr></table>' +
+    // mixture
+    '<table class="box"><tr><th>#</th><th>Mixture (mix in this order)</th><th class="n">¼ tank</th><th class="n">½ tank</th><th class="n">¾ tank</th><th class="n">PER TANK</th><th class="n">Last tank</th><th class="n">Total</th><th>Active ingredient</th><th>Target</th><th>Label dose</th><th class="n">WHP days</th><th>Safe to harvest</th><th class="n">Re-entry</th></tr>' +
+    mix.rows.map(function (m, i) {
+      var ip = ins.products.filter(function (p) { return p.prod === m.prod; })[0] || {}, x = P[m.prod] || {}, ai = ((L.actives || {})[m.prod] || []).map(function (a) { return a.ai + (a.conc ? ' ' + a.conc + ' ' + a.cunit : ''); }).join(' + ') || x.ai || '';
+      var q = function (f) { return n(m.perFull * f) + ' ' + esc(m.smallUnit); }, d = x.days || Math.max(x.whLocal || 0, x.whExport || 0);
+      return '<tr><td>' + (i + 1) + '</td><td><b>' + esc(m.name) + '</b><div class="small">Reg. ' + esc(x.reg || '–') + '</div></td><td class="n">' + q(0.25) + '</td><td class="n">' + q(0.5) + '</td><td class="n">' + q(0.75) + '</td><td class="n big"><b>' + q(1) + '</b></td><td class="n">' + (mix.last ? n(m.perLast) + ' ' + esc(m.smallUnit) : '–') + '</td><td class="n">' + n(m.qty, 3) + ' ' + esc(m.unit) + '</td><td>' + esc(ai) + '</td><td>' + esc(pestName(ip.pest)) + '</td><td>' + n(ip.dose) + ' ' + esc(ip.unit || '') + ' ' + esc(String(ip.basis || '').replace(' water', '')) + '</td><td class="n">' + (d || '0') + '</td><td>' + (planned ? dmy(SprayCalc.addDays(planned, d || 0)) : '–') + '</td><td class="n">' + (x.reentry ? x.reentry + ' h' : 'label') + '</td></tr>';
+    }).join('') + '</table>' +
+    (function () { var mh = SprayCalc.mixHits(ins, L); return mh.length ? '<div style="border:2px solid #8a1c14;padding:3px 6px;margin:3px 0"><b>Mixing rules:</b> ' + mh.map(function (x) { return (x.r.rule === 'Do not mix' ? '<b style="color:#8a1c14">DO NOT MIX</b> ' : x.r.rule === 'Jar test first' ? '<b>Jar test first:</b> ' : '') + esc(x.p.name + ' + ' + x.q.name + (x.r.text ? ' – ' + x.r.text : '')); }).join(' · ') + '</div>' : ''; })() +
+    // blocks + driver columns
+    '<table class="box"><tr><th>Block</th><th>Cultivar</th><th class="n">ha</th><th class="n">L/ha</th><th class="n">Tanks</th><th class="n">Water L</th><th>Date</th><th>Start</th><th>End</th>' + (station ? '' : '<th>Wind km/h</th><th>Temp °C</th>') + '<th>Full tanks</th><th>Litres</th><th>Comment / not finished</th></tr>' +
+    wb.map(function (l) { var b = B[l.block] || {}, st = (L.settings || {}).shortTree, bl = '<span class="bl"></span>';
+      return '<tr><td><b>' + esc(l.block) + '</b>' + (st && b.trvH && b.trvH < st ? '<div class="small"><b>Short trees – close top nozzles</b></div>' : '') + '</td><td>' + esc(b.cultivar || '') + '</td><td class="n">' + n(l.ha, 2) + '</td><td class="n">' + n(l.water, 0) + '</td><td class="n">' + (tank ? n(l.waterTotal / tank, 2) : '–') + '</td><td class="n">' + n(l.waterTotal, 0) + '</td><td>' + bl + '</td><td>' + bl + '</td><td>' + bl + '</td>' + (station ? '' : '<td>' + bl + '</td><td>' + bl + '</td>') + '<td>' + bl + '</td><td>' + bl + '</td><td><span class="bl" style="min-width:150px"></span></td></tr>'; }).join('') + '</table>' +
+    '<div>Requires <b>' + (mix.full != null ? mix.full + ' full tank' + (mix.full === 1 ? '' : 's') + (mix.last ? ' + ' + n(mix.last, 0) + ' L' : '') : '–') + '</b> (' + n(mix.water, 0) + ' L). Sprayed <span class="bl"></span> tanks + <span class="bl"></span> L. Left over <span class="bl"></span> L, where: <span class="bl" style="min-width:160px"></span>' + (station ? ' &nbsp; <span class="small">Wind and temperature come from the weather station.</span>' : '') + '</div>' +
+    (V.shortBlocks(ins).length ? '<div>Top nozzles closed (' + esc(V.shortBlocks(ins).join(', ')) + '): <span class="bl" style="min-width:260px"></span></div>' : '') +
+    (o['Notes'] ? '<div><b>Notes:</b> ' + esc(o['Notes']) + '</div>' : '') +
+    // safety + PPE
+    '<div style="display:flex;gap:10px;align-items:center;margin-top:4px"><div>' + ppeHtml(allPpe, 34) + '</div><div class="small" style="font-size:10px"><b>The label is the law.</b> No spraying in wind over 15 km/h, above 30 °C or when rain is expected. Nobody in the block for <b>' + (reentry ? reentry + ' h' : 'the label re-entry time') + '</b> – put up the "Sprayed" sign. No eating, drinking or smoking. Rinse empty containers 3× into the tank. Poisoning or spill: <b>Poisons Helpline 0861 555 777</b>, tell the foreman, take the label to the doctor.</div></div>' +
+    '<table class="sig"><tr><td><span>Issued by</span></td><td><span>Consultant</span></td><td><span>Supervisor</span></td><td><span>Operator (driver)</span></td></tr></table>' +
+    (o.Status === 'Done' ? '<div class="small">Accepted: sprayed ' + dmy(o['Sprayed date']) + ' ' + esc(o['Start time'] || '') + '–' + esc(o['End time'] || '') + ' by ' + esc(person(o['Operator'])) + ', wind ' + esc(o['Wind (km/h)'] || '–') + ' km/h, ' + esc(o['Temp (°C)'] || '–') + ' °C, accepted by ' + esc(person(o['Accepted by'])) + ' ' + esc(o['Accepted at'] || '') + (o['Signed sheet (Drive link)'] ? ' · <a href="' + esc(o['Signed sheet (Drive link)']) + '" target="_blank">signed sheet</a>' : '') + '</div>' : '') +
+    '</div></div>';
+  $('main').innerHTML = h;
 };
 
 /* PDF made by the receiver (works on every phone, also from the home-screen app); shared with the phone's share sheet. */
 V.pdf = function (no) {
   if (!navigator.onLine) return toast('Needs signal to make the PDF. Use Print here instead.');
   var card = $('sheetcard').cloneNode(true); [].forEach.call(card.querySelectorAll('.noprint'), function (e) { e.remove(); });
-  var css = 'body{font:12px Arial,sans-serif;color:#111;margin:18px}h2{font-size:16px;margin:0 0 8px}h3{font-size:13px;margin:12px 0 4px;color:#1f4e3d}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px;border-bottom:1px solid #ddd;vertical-align:top}th{font-size:11px;color:#555}td.n,th.n{text-align:right}.pill{font-size:11px;border:1px solid #999;border-radius:8px;padding:0 6px}.small{font-size:10px;color:#666}';
+  var css = '@page{size:A4 landscape;margin:8mm}body{font:11px Arial,sans-serif;color:#111;margin:0}h2{font-size:16px;margin:0 0 8px}h3{font-size:13px;margin:12px 0 4px;color:#1f4e3d}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:4px;border-bottom:1px solid #ddd;vertical-align:top}th{font-size:11px;color:#555}td.n,th.n{text-align:right}.pill{font-size:11px;border:1px solid #999;border-radius:8px;padding:0 6px}.small{font-size:10px;color:#666}';
   var html = '<html><head><meta charset="utf-8"><style>' + css + '</style></head><body>' + card.innerHTML + '</body></html>';
   var b = $('pdfbtn'); if (b) { b.disabled = true; b.textContent = 'Making the PDF…'; }
   Store.call('pdf', { no: no, html: html }).then(function (r) {
